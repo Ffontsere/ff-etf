@@ -4,18 +4,18 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <title>ff-etf · Seguiment d'ETF</title>
-<meta name="theme-color" content="#EDF1F6" />
+<meta name="theme-color" content="#E9ECE7" />
 <meta name="mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="default" />
 <link rel="manifest" href="manifest.webmanifest" />
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" />
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&family=Barlow+Condensed:wght@500;600&display=swap" />
 <style>
-  html, body { margin: 0; padding: 0; background: #EDF1F6; }
+  html, body { margin: 0; padding: 0; background: #E9ECE7; }
   #root { min-height: 100vh; }
-  #boot { display: grid; place-items: center; min-height: 100vh; color: #8496AA;
-          font-family: 'Archivo', system-ui, sans-serif; font-size: 14px; }
+  #boot { display: grid; place-items: center; min-height: 100vh; color: #5F6C78;
+          font-family: 'Barlow', system-ui, sans-serif; font-size: 14px; }
 </style>
 </head>
 <body>
@@ -34,6 +34,7 @@ const { useState, useEffect, useMemo, useRef } = React;
 const {
   ComposedChart,
   LineChart,
+  AreaChart,
   Line,
   Area,
   XAxis,
@@ -44,22 +45,23 @@ const {
   ReferenceLine
 } = Recharts;
 const T = {
-  bg: "#EDF1F6",
-  surface: "#FFFFFF",
-  surface2: "#E4EAF2",
-  line: "#D2DBE6",
-  text: "#152233",
-  muted: "#5A6E85",
-  faint: "#8496AA",
-  gain: "#1B8A6B",
-  loss: "#C4472C",
-  amber: "#A97505",
-  ink: "#F6F8FB",
-  shadow: "0 1px 2px rgba(21,34,51,.05), 0 1px 10px rgba(21,34,51,.03)"
+  bg: "#E9ECE7",
+  surface: "#F8F9F6",
+  surface2: "#DFE3DC",
+  line: "#C8CEC6",
+  text: "#1D2A3A",
+  muted: "#45535F",
+  faint: "#5F6C78",
+  gain: "#2F6B4F",
+  loss: "#B23A2B",
+  amber: "#93630A",
+  ink: "#FFFFFF",
+  shadow: "none"
 };
-const SERIES_COLORS = ["#1B8A6B", "#3159B8", "#A97505", "#7A45AE", "#C4472C", "#0B7E8C", "#B03E76"];
-const FONT_UI = "'Archivo', ui-sans-serif, system-ui, -apple-system, sans-serif";
-const FONT_NUM = "'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace";
+const SERIES_COLORS = ["#2F6B4F", "#2C5DA8", "#A8740A", "#7B4A9E", "#B23A2B", "#2E7F86", "#5E6B2E"];
+const FONT_UI = "'Barlow', ui-sans-serif, system-ui, -apple-system, sans-serif";
+const FONT_NUM = "'Barlow', ui-sans-serif, system-ui, sans-serif";
+const FONT_DISPLAY = "'Barlow Condensed', 'Barlow', ui-sans-serif, system-ui, sans-serif";
 const STORAGE_KEY = "ff-etf-tracker-v1";
 const SYNC_KEY = "ff-etf-sync";
 const emptySync = () => ({ url: "", token: "", enabled: false, last: null, error: null });
@@ -270,9 +272,9 @@ function Card({ children, style, onClick }) {
   return /* @__PURE__ */ React.createElement("div", { onClick, style: {
     background: T.surface,
     border: `1px solid ${T.line}`,
-    borderRadius: 14,
-    padding: 14,
-    boxShadow: T.shadow,
+    borderTop: `3px solid ${style && style.borderColor || T.text}`,
+    borderRadius: 3,
+    padding: "14px 16px 16px",
     ...style
   } }, children);
 }
@@ -280,19 +282,20 @@ function Btn({ children, onClick, kind = "primary", small, disabled, style }) {
   const base = {
     fontFamily: FONT_UI,
     fontWeight: 600,
-    borderRadius: 11,
+    borderRadius: 3,
     cursor: "pointer",
     padding: small ? "7px 12px" : "13px 16px",
-    fontSize: small ? 13 : 15,
+    fontSize: small ? 14 : 16,
+    letterSpacing: ".01em",
     border: "1px solid transparent",
     width: style == null ? void 0 : style.width,
     opacity: disabled ? 0.4 : 1,
     transition: "opacity .15s ease"
   };
   const kinds = {
-    primary: { background: T.gain, color: T.ink },
-    ghost: { background: "transparent", color: T.text, border: `1px solid ${T.line}` },
-    danger: { background: "transparent", color: T.loss, border: `1px solid ${T.loss}44` },
+    primary: { background: T.text, color: T.ink },
+    ghost: { background: "transparent", color: T.text, border: `1px solid ${T.text}` },
+    danger: { background: "transparent", color: T.loss, border: `1px solid ${T.loss}88` },
     flat: { background: T.surface2, color: T.text }
   };
   return /* @__PURE__ */ React.createElement(
@@ -306,7 +309,7 @@ function Btn({ children, onClick, kind = "primary", small, disabled, style }) {
   );
 }
 function Field({ label, value, onChange, placeholder, suffix, mono = true, type = "text" }) {
-  return /* @__PURE__ */ React.createElement("label", { style: { display: "block" } }, /* @__PURE__ */ React.createElement("div", { style: { fontSize: 11, color: T.muted, letterSpacing: ".06em", textTransform: "uppercase", marginBottom: 5 } }, label), /* @__PURE__ */ React.createElement("div", { style: { position: "relative" } }, /* @__PURE__ */ React.createElement(
+  return /* @__PURE__ */ React.createElement("label", { style: { display: "block" } }, /* @__PURE__ */ React.createElement("div", { style: { fontSize: 13, color: T.muted, marginBottom: 4 } }, label), /* @__PURE__ */ React.createElement("div", { style: { position: "relative" } }, /* @__PURE__ */ React.createElement(
     "input",
     {
       type,
@@ -318,11 +321,12 @@ function Field({ label, value, onChange, placeholder, suffix, mono = true, type 
         width: "100%",
         boxSizing: "border-box",
         background: T.ink,
-        border: `1px solid ${T.line}`,
-        borderRadius: 10,
+        border: "none",
+        borderBottom: `1.5px solid ${T.text}`,
+        borderRadius: "3px 3px 0 0",
         color: T.text,
-        padding: "12px 40px 12px 12px",
-        fontSize: 17,
+        padding: "11px 36px 10px 10px",
+        fontSize: 18,
         fontFamily: mono ? FONT_NUM : FONT_UI,
         outline: "none"
       }
@@ -339,7 +343,7 @@ function Field({ label, value, onChange, placeholder, suffix, mono = true, type 
   } }, suffix)));
 }
 function Stat({ label, value, color, sub, big }) {
-  return /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("div", { style: { fontSize: 10.5, color: T.muted, letterSpacing: ".08em", textTransform: "uppercase" } }, label), /* @__PURE__ */ React.createElement("div", { style: { fontFamily: FONT_NUM, fontSize: big ? 28 : 18, fontWeight: 600, color: color || T.text, marginTop: 3, letterSpacing: "-.02em" } }, value), sub && /* @__PURE__ */ React.createElement("div", { style: { fontSize: 11.5, color: T.faint, marginTop: 2 } }, sub));
+  return /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("div", { style: { fontSize: 13, color: T.muted } }, label), /* @__PURE__ */ React.createElement("div", { style: { fontFamily: FONT_DISPLAY, fontSize: big ? 32 : 21, fontWeight: 600, color: color || T.text, marginTop: 1, lineHeight: 1.1 } }, value), sub && /* @__PURE__ */ React.createElement("div", { style: { fontSize: 11.5, color: T.faint, marginTop: 2 } }, sub));
 }
 function Empty({ title, action }) {
   return /* @__PURE__ */ React.createElement(Card, { style: { textAlign: "center", padding: 26, borderStyle: "dashed" } }, /* @__PURE__ */ React.createElement("div", { style: { color: T.muted, fontSize: 14, lineHeight: 1.5 } }, title), action && /* @__PURE__ */ React.createElement("div", { style: { marginTop: 14 } }, action));
@@ -387,7 +391,7 @@ function BandTip({ active, payload, label }) {
   if (!active || !(payload == null ? void 0 : payload.length)) return null;
   const d = payload[0].payload;
   const diff = d.valor - d.aportat;
-  return /* @__PURE__ */ React.createElement("div", { style: { background: T.surface, border: `1px solid ${T.line}`, borderRadius: 10, padding: "9px 11px", fontFamily: FONT_UI, fontSize: 12, boxShadow: "0 4px 16px rgba(21,34,51,.12)" } }, /* @__PURE__ */ React.createElement("div", { style: { color: T.muted, marginBottom: 5 } }, longDate(label)), /* @__PURE__ */ React.createElement(Row, { k: "Valor", v: eur(d.valor), c: T.text }), /* @__PURE__ */ React.createElement(Row, { k: "Diners posats", v: eur(d.aportat), c: T.amber }), /* @__PURE__ */ React.createElement(Row, { k: "Guany", v: eurSigned(diff), c: diff >= 0 ? T.gain : T.loss }));
+  return /* @__PURE__ */ React.createElement("div", { style: { background: T.surface, border: `1px solid ${T.line}`, borderRadius: 3, padding: "9px 11px", fontFamily: FONT_UI, fontSize: 12, boxShadow: "0 4px 16px rgba(21,34,51,.12)" } }, /* @__PURE__ */ React.createElement("div", { style: { color: T.muted, marginBottom: 5 } }, longDate(label)), /* @__PURE__ */ React.createElement(Row, { k: "Valor", v: eur(d.valor), c: T.text }), /* @__PURE__ */ React.createElement(Row, { k: "Diners posats", v: eur(d.aportat), c: T.amber }), /* @__PURE__ */ React.createElement(Row, { k: "Guany", v: eurSigned(diff), c: diff >= 0 ? T.gain : T.loss }));
 }
 const Row = ({ k, v, c }) => /* @__PURE__ */ React.createElement("div", { style: { display: "flex", justifyContent: "space-between", gap: 16 } }, /* @__PURE__ */ React.createElement("span", { style: { color: T.faint } }, k), /* @__PURE__ */ React.createElement("span", { style: { fontFamily: FONT_NUM, color: c } }, v));
 function CompareChart({ rows, etfs, extras = [], height = 220, showPortfolio = true }) {
@@ -452,7 +456,7 @@ function IdxTip({ active, payload, label, etfs, extras, showPortfolio }) {
   if (!active || !(payload == null ? void 0 : payload.length)) return null;
   const d = payload[0].payload;
   const line = (name, val, color) => val == null ? null : /* @__PURE__ */ React.createElement(Row, { key: name, k: name, v: (val - 100 >= 0 ? "+" : "") + (val - 100).toFixed(2) + " %", c: color });
-  return /* @__PURE__ */ React.createElement("div", { style: { background: T.surface, border: `1px solid ${T.line}`, borderRadius: 10, padding: "9px 11px", fontFamily: FONT_UI, fontSize: 12, boxShadow: "0 4px 16px rgba(21,34,51,.12)" } }, /* @__PURE__ */ React.createElement("div", { style: { color: T.muted, marginBottom: 5 } }, longDate(label)), showPortfolio && line("Cartera", d.__cartera, T.text), etfs.map((e, i) => line(e.ticker, d[e.id], e.color || SERIES_COLORS[i % SERIES_COLORS.length])), extras.map((ex) => line(ex.name, d[ex.id], T.amber)));
+  return /* @__PURE__ */ React.createElement("div", { style: { background: T.surface, border: `1px solid ${T.line}`, borderRadius: 3, padding: "9px 11px", fontFamily: FONT_UI, fontSize: 12, boxShadow: "0 4px 16px rgba(21,34,51,.12)" } }, /* @__PURE__ */ React.createElement("div", { style: { color: T.muted, marginBottom: 5 } }, longDate(label)), showPortfolio && line("Cartera", d.__cartera, T.text), etfs.map((e, i) => line(e.ticker, d[e.id], e.color || SERIES_COLORS[i % SERIES_COLORS.length])), extras.map((ex) => line(ex.name, d[ex.id], T.amber)));
 }
 const MiniNote = ({ text }) => /* @__PURE__ */ React.createElement("div", { style: { color: T.faint, fontSize: 13, padding: "26px 4px", textAlign: "center", lineHeight: 1.5 } }, text);
 function Chip({ color, label, dashed }) {
@@ -470,20 +474,18 @@ function PeriodBar({ value, onChange }) {
   return /* @__PURE__ */ React.createElement("div", { style: { display: "flex", gap: 6 } }, PERIODS.map((p) => /* @__PURE__ */ React.createElement("button", { key: p.id, onClick: () => onChange(p.id), style: {
     flex: 1,
     padding: "7px 0",
-    borderRadius: 9,
+    borderRadius: 3,
     fontFamily: FONT_UI,
     fontSize: 12.5,
     fontWeight: 600,
     cursor: "pointer",
-    border: `1px solid ${value === p.id ? T.gain : T.line}`,
-    background: value === p.id ? `${T.gain}1A` : "transparent",
-    color: value === p.id ? T.gain : T.muted
+    border: `1px solid ${value === p.id ? T.text : T.line}`,
+    background: value === p.id ? T.text : "transparent",
+    color: value === p.id ? T.ink : T.muted
   } }, p.label)));
 }
 const h = React.createElement;
 const CASH_DEFAULT = { openbank: null, tr: 0, car: 15000, emergency: 6000 };
-const CAR_TARGET = 40000;
-const BAND_FROM = "2027-10-01";
 const parseMoney = (s) => {
   const t = String(s == null ? "" : s).trim().replace(/\s|€/g, "");
   return parseNum(/^\d{1,3}(\.\d{3})+$/.test(t) ? t.replace(/\./g, "") : t);
@@ -493,26 +495,6 @@ const latestCash = (data) => {
   const d = Object.keys(hist).sort().pop();
   return d ? { ...CASH_DEFAULT, ...hist[d], date: d } : { ...CASH_DEFAULT, date: null };
 };
-function summarize(data, rows) {
-  const c = latestCash(data);
-  const last = [...rows].reverse().find((r) => r.total != null);
-  let invested = 0, bonds = 0;
-  for (const e of data.etfs) {
-    if (e.archived) continue;
-    const v = last && last.per[e.id] ? last.per[e.id].value : null;
-    if (v == null) continue;
-    if (/vanguard/i.test(`${e.ticker} ${e.name}`)) bonds += v;
-    else invested += v;
-  }
-  const ob = c.openbank || 0, tr = c.tr || 0;
-  const emergency = Math.min(ob, c.emergency);
-  const car = Math.min(ob - emergency, c.car);
-  const safe = ob - emergency - car + tr + bonds;
-  const total = invested + safe + car + emergency;
-  const short = c.openbank != null && ob < c.emergency + c.car;
-  return { c, invested, bonds, safe, car, emergency, total, cash: ob + tr, short, etfDate: last ? last.date : null };
-}
-const cashText = (n) => n == null ? "" : String(n).replace(".", ",");
 // v1.3 — seguretat de dades, sincronització amb control de versions i registre automàtic
 const AUTO_BACKUP_KEY = "ff-etf-autobackup";
 const listAutoBackups = () => {
@@ -662,8 +644,123 @@ function ConfirmBtn({ children, onConfirm, label = "Segur? Toca", style, kind = 
     } else setArmed(true);
   } }, armed ? label : children);
 }
+const SETTINGS_DEFAULT = { carTarget: 4e4, safeTarget: 30, bandLow: 25, bandHigh: 35, bandFrom: "2027-10-01" };
+const settingsOf = (data) => ({ ...SETTINGS_DEFAULT, ...data.settings || {} });
+const BUCKET = { invested: "#2F6B4F", safe: "#2C5DA8", car: "#A8740A", emergency: "#B23A2B" };
+const cashAt = (data, date) => {
+  const hist = data.cash && data.cash.history || {};
+  let d = null;
+  for (const k of Object.keys(hist).sort()) if (k <= date) d = k;
+  return d ? { ...CASH_DEFAULT, ...hist[d], date: d } : null;
+};
+const splitBuckets = (data, row, c) => {
+  let invested = 0, bonds = 0;
+  for (const e of data.etfs) {
+    if (e.archived) continue;
+    const v = row && row.per[e.id] ? row.per[e.id].value : null;
+    if (v == null) continue;
+    if (/vanguard/i.test(`${e.ticker} ${e.name}`)) bonds += v;
+    else invested += v;
+  }
+  const ob = c && c.openbank || 0, tr = c && c.tr || 0;
+  const emergency = c ? Math.min(ob, c.emergency) : 0;
+  const car = c ? Math.min(ob - emergency, c.car) : 0;
+  const safe = ob - emergency - car + tr + bonds;
+  return { invested, bonds, safe, car, emergency, total: invested + safe + car + emergency, cash: ob + tr };
+};
+function summarize(data, rows) {
+  const c = latestCash(data);
+  const last = [...rows].reverse().find((r) => r.total != null);
+  const b = splitBuckets(data, last, c);
+  return { c, ...b, short: c.openbank != null && (c.openbank || 0) < c.emergency + c.car, etfDate: last ? last.date : null };
+}
+function wealthSeries(data, rows) {
+  const hist = data.cash && data.cash.history || {};
+  const first = Object.keys(hist).sort()[0];
+  if (!first) return [];
+  const valued = rows.filter((r) => r.total != null);
+  const dates = [.../* @__PURE__ */ new Set([...valued.map((r) => r.date), ...Object.keys(hist)])].filter((d) => d >= first).sort();
+  return dates.map((d) => {
+    let row = null;
+    for (const r of valued) if (r.date <= d) row = r;
+    const b = splitBuckets(data, row, cashAt(data, d));
+    return { date: d, invested: b.invested + b.bonds, safe: b.safe - b.bonds, car: b.car, emergency: b.emergency, total: b.total };
+  });
+}
+function DimBar({ parts, total }) {
+  const shown = parts.filter((p) => p.v > 0);
+  return h(
+    "div",
+    { style: { margin: "4px 0 2px" } },
+    h("div", { style: { display: "flex", height: 22, gap: 2 } }, shown.map((p) => h("div", { key: p.k, title: p.k, style: { flex: `${p.v} 0 0`, background: p.color, minWidth: 3 } }))),
+    h("div", { style: { display: "flex", gap: 2, marginTop: 5 } }, shown.map((p) => {
+      const share = total > 0 ? p.v / total : 0;
+      return h(
+        "div",
+        { key: p.k, style: { flex: `${p.v} 0 0`, minWidth: 3, position: "relative", height: 26 } },
+        h("div", { style: { position: "absolute", left: 0, right: 0, top: 5, borderTop: `1px solid ${T.muted}` } }),
+        h("div", { style: { position: "absolute", left: 0, top: 0, height: 11, borderLeft: `1px solid ${T.muted}` } }),
+        h("div", { style: { position: "absolute", right: 0, top: 0, height: 11, borderRight: `1px solid ${T.muted}` } }),
+        share >= 0.11 && h("div", { style: { position: "absolute", left: 0, right: 0, top: 9, textAlign: "center", fontFamily: FONT_DISPLAY, fontSize: 14, color: T.text } }, pctPlain(share, 0))
+      );
+    }))
+  );
+}
+function BandGauge({ share, s }) {
+  const max = Math.max(0.6, Math.ceil((share + 0.06) * 10) / 10), x = (v) => `${Math.min(100, Math.max(0, v / max * 100))}%`;
+  const lo = s.bandLow / 100, hi = s.bandHigh / 100, tg = s.safeTarget / 100;
+  const ticks = Array.from({ length: Math.round(max * 10) + 1 }, (_, i) => i / 10).filter((t, i, all) => all.length <= 8 || i % 2 === 0);
+  return h(
+    "div",
+    { style: { position: "relative", height: 58, margin: "14px 4px 6px" } },
+    h("div", { style: { position: "absolute", left: 0, right: 0, top: 22, height: 10, background: T.surface2 } }),
+    h("div", { style: { position: "absolute", left: x(lo), width: `${(hi - lo) / max * 100}%`, top: 22, height: 10, background: `${BUCKET.safe}38` } }),
+    h("div", { style: { position: "absolute", left: x(tg), top: 18, height: 18, borderLeft: `1.5px dashed ${T.muted}` } }),
+    ticks.map((t) => h(
+      "div",
+      { key: t, style: { position: "absolute", left: x(t), top: 36, transform: "translateX(-50%)", textAlign: "center" } },
+      h("div", { style: { width: 1, height: 5, background: T.muted, margin: "0 auto" } }),
+      h("div", { style: { fontSize: 11, color: T.faint, marginTop: 2 } }, `${Math.round(t * 100)}`)
+    )),
+    h(
+      "div",
+      { style: { position: "absolute", left: x(share), top: 0, transform: "translateX(-50%)", display: "flex", flexDirection: "column", alignItems: "center" } },
+      h("div", { style: { fontFamily: FONT_DISPLAY, fontSize: 15, fontWeight: 600, color: T.text, lineHeight: 1, whiteSpace: "nowrap" } }, pctPlain(share, 1)),
+      h("div", { style: { width: 0, height: 0, borderLeft: "6px solid transparent", borderRight: "6px solid transparent", borderTop: `8px solid ${T.text}`, marginTop: 3 } }),
+      h("div", { style: { width: 2, height: 10, background: T.text } })
+    )
+  );
+}
+function WealthChart({ series }) {
+  const keys = [["emergency", "Emerg\xE8ncia"], ["car", "Cotxe"], ["safe", "Segur"], ["invested", "Invertit"]];
+  return h(
+    "div",
+    null,
+    h(
+      ResponsiveContainer,
+      { width: "100%", height: 200 },
+      h(
+        AreaChart,
+        { data: series, margin: { top: 6, right: 4, left: -8, bottom: 0 } },
+        h(CartesianGrid, { stroke: T.line, strokeDasharray: "2 4", vertical: false }),
+        h(XAxis, { dataKey: "date", tickFormatter: shortDate, tick: { fill: T.faint, fontSize: 11, fontFamily: FONT_NUM }, axisLine: { stroke: T.line }, tickLine: false, interval: "preserveStartEnd", minTickGap: 28 }),
+        h(YAxis, { tick: { fill: T.faint, fontSize: 11, fontFamily: FONT_NUM }, axisLine: false, tickLine: false, width: 48, tickFormatter: (v) => `${Math.round(v / 1e3)}k` }),
+        h(Tooltip, { content: ({ active, payload, label }) => {
+          if (!active || !payload || !payload.length) return null;
+          const d = payload[0].payload;
+          return h("div", { style: { background: T.surface, border: `1px solid ${T.text}`, padding: "8px 10px", fontSize: 12.5, fontFamily: FONT_UI } }, h("div", { style: { color: T.muted, marginBottom: 4 } }, longDate(label)), [...keys].reverse().map(([k, n]) => h(Row, { key: k, k: n, v: eur(d[k], 0), c: BUCKET[k] })), h(Row, { k: "Total", v: eur(d.total, 0), c: T.text }));
+        } }),
+        keys.map(([k]) => h(Area, { key: k, type: "linear", dataKey: k, stackId: "w", stroke: BUCKET[k], strokeWidth: 1.2, fill: BUCKET[k], fillOpacity: 0.55, isAnimationActive: false }))
+      )
+    ),
+    h("div", { style: { marginTop: 6 } }, [...keys].reverse().map(([k, n]) => h(Chip, { key: k, color: BUCKET[k], label: n })))
+  );
+}
+const cashText = (n) => n == null ? "" : String(n).replace(".", ",");
+const SectionTitle = ({ children, aside }) => h("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 10, marginBottom: 12 } }, h("div", { style: { fontFamily: FONT_DISPLAY, fontSize: 19, fontWeight: 600, letterSpacing: ".01em" } }, children), aside && h("div", { style: { fontSize: 12.5, color: T.faint } }, aside));
 function TabResum({ data, rows, persist, flash }) {
   const s = summarize(data, rows);
+  const st = settingsOf(data);
   const form = () => ({ openbank: cashText(s.c.openbank), tr: cashText(s.c.tr), car: cashText(s.c.car), emergency: cashText(s.c.emergency) });
   const [f, setF] = useState(form);
   const [income, setIncome] = useState("");
@@ -671,7 +768,7 @@ function TabResum({ data, rows, persist, flash }) {
     setF(form());
   }, [data.cash]);
   const store = (values, msg) => {
-    const history = (data.cash && data.cash.history) || {};
+    const history = data.cash && data.cash.history || {};
     persist({ ...data, cash: { history: { ...history, [todayISO()]: values } } });
     flash(msg);
   };
@@ -693,57 +790,109 @@ function TabResum({ data, rows, persist, flash }) {
     if (!n) return;
     const v = read();
     if (!v) return;
-    store({ ...v, car: Math.max(0, v.car + n) }, "Ingrés sumat al cotxe");
+    store({ ...v, car: Math.max(0, v.car + n) }, `${eur(n, 0)} sumats al cotxe`);
     setIncome("");
   };
   const share = (v) => s.total > 0 ? v / s.total : 0;
   const parts = [
-    { k: "Invertit", v: s.invested, color: "#1B8A6B", sub: "ETF i Fidelity" },
-    { k: "Segur", v: s.safe, color: "#3159B8", sub: "Cash de llarg termini i Vanguard" },
-    { k: "Cotxe", v: s.car, color: "#A97505", sub: `${pctPlain(s.car / CAR_TARGET, 0)} de ${eur(CAR_TARGET, 0)}` },
-    { k: "Emergència", v: s.emergency, color: "#7A45AE", sub: "No es toca" }
+    { k: "Invertit", v: s.invested, color: BUCKET.invested, sub: "ETF i fons Fidelity" },
+    { k: "Segur", v: s.safe, color: BUCKET.safe, sub: "Cash de llarg termini i Vanguard" },
+    { k: "Cotxe", v: s.car, color: BUCKET.car, sub: `${pctPlain(s.car / st.carTarget, 0)} dels ${eur(st.carTarget, 0)} de l'objectiu` },
+    { k: "Emerg\xE8ncia", v: s.emergency, color: BUCKET.emergency, sub: "No es toca" }
   ];
   const long = s.invested + s.safe;
   const safeShare = long > 0 ? s.safe / long : null;
-  const band = safeShare == null ? null : safeShare > 0.35 ? "per sobre de la banda 25-35 %" : safeShare < 0.25 ? "per sota de la banda 25-35 %" : "dins la banda 25-35 %";
-  const title = (t) => h("div", { style: { fontSize: 13, fontWeight: 600, marginBottom: 10 } }, t);
-  const note = (t, color) => h("div", { style: { fontSize: 12, color: color || T.faint, lineHeight: 1.5, marginTop: 8 } }, t);
-  const field = (label, k) => h(Field, { label, value: f[k], onChange: (v) => setF({ ...f, [k]: v }), suffix: "€", placeholder: "0,00" });
+  const bandOn = todayISO() >= st.bandFrom;
+  const target = st.safeTarget / 100;
+  const move = safeShare == null ? 0 : s.safe - target * long;
+  const fid = data.etfs.find((e) => !e.archived && /fidelity|msci\s*world/i.test(`${e.ticker} ${e.name}`));
+  const lastRow = [...rows].reverse().find((r) => r.total != null);
+  const fidPer = fid && lastRow && lastRow.per[fid.id];
+  const fidLoss = fidPer && fidPer.value != null && fidPer.value < fidPer.cum;
+  let advice = null;
+  if (safeShare != null) {
+    const amt = eur(Math.abs(move), 0);
+    if (safeShare > st.bandHigh / 100) advice = { color: bandOn ? T.amber : T.muted, text: `La part segura est\xE0 per sobre de la banda. Per tornar al ${st.safeTarget} % caldria passar ${amt} del cash segur al fons Fidelity.` };
+    else if (safeShare < st.bandLow / 100) advice = { color: bandOn ? T.amber : T.muted, text: `La part segura est\xE0 per sota de la banda. Per tornar al ${st.safeTarget} % caldria traspassar ${amt} del Fidelity al Vanguard${fidLoss ? ", per\xF2 ara el Fidelity est\xE0 en p\xE8rdues: segons el pla, no es traspassa" : ", sense impostos"}.` };
+    else advice = { color: T.muted, text: `Dins la banda. Per quedar exactament al ${st.safeTarget} % caldria moure ${amt}, per\xF2 no cal fer res.` };
+  }
+  const series = useMemo(() => wealthSeries(data, rows), [data, rows]);
+  const note = (t, color) => h("div", { style: { fontSize: 13, color: color || T.faint, lineHeight: 1.5, marginTop: 10 } }, t);
+  const field = (label, k) => h(Field, { label, value: f[k], onChange: (v) => setF({ ...f, [k]: v }), suffix: "€", placeholder: "0" });
   return h(
     React.Fragment,
     null,
-    s.c.openbank == null && h(Card, { style: { borderColor: `${T.amber}88` } }, h("div", { style: { fontSize: 13 } }, "Escriu a sota el saldo d'Openbank i el cash de Trade Republic per veure el repartiment.")),
+    s.c.openbank == null && h(Card, { style: { borderColor: T.amber } }, h("div", { style: { fontSize: 14, lineHeight: 1.5 } }, "Escriu a baix el saldo d'Openbank i el cash de Trade Republic per veure el repartiment.")),
     h(
       Card,
       null,
-      title("On tens els diners"),
-      h("div", { style: { display: "flex", height: 12, borderRadius: 6, overflow: "hidden", background: T.surface2, gap: 2, marginBottom: 6 } }, parts.map((p) => h("div", { key: p.k, style: { width: `${share(p.v) * 100}%`, background: p.color } }))),
-      parts.map((p) => h(
+      h(SectionTitle, { aside: `cash del ${s.c.date ? shortDate(s.c.date) : "—"}, ETF del ${s.etfDate ? shortDate(s.etfDate) : "—"}` }, "On tens els diners"),
+      h(DimBar, { parts, total: s.total }),
+      h("div", { style: { marginTop: 8 } }, parts.map((p) => h(
         "div",
-        { key: p.k, style: { display: "flex", alignItems: "center", gap: 10, padding: "9px 0", borderBottom: `1px solid ${T.line}55` } },
-        h("span", { style: { width: 9, height: 9, borderRadius: 3, background: p.color, flexShrink: 0 } }),
-        h("div", { style: { flex: 1, minWidth: 0 } }, h("div", { style: { fontSize: 14, fontWeight: 600 } }, p.k), h("div", { style: { fontSize: 11.5, color: T.faint } }, p.sub)),
-        h("div", { style: { textAlign: "right", fontFamily: FONT_NUM } }, h("div", { style: { fontSize: 14 } }, eur(p.v, 0)), h("div", { style: { fontSize: 12, color: T.muted } }, pctPlain(share(p.v), 1)))
-      )),
-      h("div", { style: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14, marginTop: 12 } }, h(Stat, { label: "Cash total", value: eur(s.cash, 0), sub: pctPlain(share(s.cash), 1) }), h(Stat, { label: "En fons i ETF", value: eur(s.invested + s.bonds, 0), sub: pctPlain(share(s.invested + s.bonds), 1) })),
-      s.short && note("El saldo d'Openbank no arriba a cobrir emergència i cotxe. Revisa les xifres.", T.loss),
-      note(`Cash del ${s.c.date ? longDate(s.c.date) : "—"} · fons i ETF del ${s.etfDate ? longDate(s.etfDate) : "—"}`)
+        { key: p.k, style: { display: "flex", alignItems: "center", gap: 12, padding: "10px 0", borderTop: `1px solid ${T.line}` } },
+        h("span", { style: { width: 4, alignSelf: "stretch", background: p.color, flexShrink: 0 } }),
+        h("div", { style: { flex: 1, minWidth: 0 } }, h("div", { style: { fontSize: 15, fontWeight: 600 } }, p.k), h("div", { style: { fontSize: 12.5, color: T.faint } }, p.sub)),
+        h("div", { style: { textAlign: "right" } }, h("div", { style: { fontFamily: FONT_DISPLAY, fontSize: 19, fontWeight: 500 } }, eur(p.v, 0)), h("div", { style: { fontSize: 12.5, color: T.muted } }, pctPlain(share(p.v), 1)))
+      ))),
+      h("div", { style: { display: "flex", gap: 18, borderTop: `1px solid ${T.line}`, paddingTop: 10 } }, h(Stat, { label: "En efectiu", value: eur(s.cash, 0), sub: pctPlain(share(s.cash), 1) }), h(Stat, { label: "En fons i ETF", value: eur(s.invested + s.bonds, 0), sub: pctPlain(share(s.invested + s.bonds), 1) })),
+      s.short && note("El saldo d'Openbank no cobreix l'emerg\xE8ncia i el cotxe. Revisa les xifres.", T.loss)
     ),
     safeShare != null && s.c.openbank != null && h(
       Card,
-      null,
-      title("Llarg termini · objectiu 70/30"),
-      h("div", { style: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14 } }, h(Stat, { label: "Invertit", value: pctPlain(1 - safeShare, 1), sub: eur(s.invested, 0), big: true }), h(Stat, { label: "Segur", value: pctPlain(safeShare, 1), sub: eur(s.safe, 0), big: true })),
-      note(`La part segura està ${band}. ${todayISO() >= BAND_FROM ? "La banda ja s'aplica." : "De moment és informatiu: la banda s'aplica des de l'octubre del 2027."}`)
+      { style: advice && advice.color === T.amber ? { borderColor: T.amber } : void 0 },
+      h(SectionTitle, { aside: `objectiu ${100 - st.safeTarget}/${st.safeTarget}` }, "Llarg termini"),
+      h("div", { style: { display: "flex", gap: 18 } }, h(Stat, { label: "Invertit", value: pctPlain(1 - safeShare, 1), sub: eur(s.invested, 0), big: true }), h(Stat, { label: "Segur", value: pctPlain(safeShare, 1), sub: eur(s.safe, 0), big: true })),
+      h(BandGauge, { share: safeShare, s: st }),
+      h("div", { style: { fontSize: 12, color: T.faint, display: "flex", gap: 14, flexWrap: "wrap" } }, h("span", null, h("span", { style: { display: "inline-block", width: 14, height: 8, background: `${BUCKET.safe}38`, marginRight: 5 } }), `banda ${st.bandLow}-${st.bandHigh} %`), h("span", null, h("span", { style: { display: "inline-block", width: 12, borderTop: `1.5px dashed ${T.muted}`, marginRight: 5, verticalAlign: "middle" } }), `objectiu ${st.safeTarget} %`)),
+      advice && note(advice.text, advice.color === T.amber ? T.text : T.muted),
+      !bandOn && note(`La banda s'aplica a partir del ${longDate(st.bandFrom)}. Fins llavors, aix\xF2 \xE9s nom\xE9s informatiu.`)
     ),
     h(
       Card,
       null,
-      title("Actualitzar el cash"),
-      h("div", { style: { display: "flex", flexDirection: "column", gap: 12 } }, field("Saldo total d'Openbank", "openbank"), field("Cash a Trade Republic", "tr"), field("Dins d'Openbank: cotxe", "car"), field("Dins d'Openbank: emergència", "emergency"), h(Btn, { onClick: save }, "Desar")),
-      h("div", { style: { display: "flex", gap: 8, marginTop: 14, alignItems: "flex-end" } }, h("div", { style: { flex: 1 } }, h(Field, { label: "Paga o bonus per al cotxe", value: income, onChange: setIncome, suffix: "€", placeholder: "1.300" })), h(Btn, { kind: "flat", onClick: addIncome, style: { padding: "12px 14px" } }, "Sumar")),
-      note("Quan arribi una paga, actualitza primer el saldo d'Openbank i després suma-la al cotxe.")
+      h(SectionTitle, { aside: series.length ? `des del ${shortDate(series[0].date)}` : null }, "Com ha evolucionat"),
+      series.length >= 2 ? h(WealthChart, { series }) : h("div", { style: { fontSize: 13.5, color: T.faint, lineHeight: 1.5 } }, "El gr\xE0fic comen\xE7a el primer dia que desis el cash i es dibuixa a partir del segon dia amb dades.")
+    ),
+    h(
+      Card,
+      null,
+      h(SectionTitle, null, "Actualitzar el cash"),
+      h("div", { style: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14 } }, field("Saldo d'Openbank", "openbank"), field("Cash a Trade Republic", "tr"), field("D'Openbank, el cotxe", "car"), field("D'Openbank, l'emerg\xE8ncia", "emergency")),
+      h(Btn, { onClick: save, style: { width: "100%", marginTop: 14 } }, "Desar el cash"),
+      h("div", { style: { display: "flex", gap: 8, marginTop: 18, alignItems: "flex-end" } }, h("div", { style: { flex: 1 } }, h(Field, { label: "Paga o bonus per al cotxe", value: income, onChange: setIncome, suffix: "€", placeholder: "1.300" })), h(Btn, { kind: "ghost", onClick: addIncome }, "Sumar")),
+      note("Quan arribi una paga, actualitza primer el saldo d'Openbank i despr\xE9s suma-la al cotxe.")
     )
+  );
+}
+function GoalsCard({ data, persist, flash }) {
+  const st = settingsOf(data);
+  const ob = data.products.find((p) => /openbank/i.test(p.name)) || data.products[0];
+  const [f, setF] = useState({ car: cashText(st.carTarget), target: String(st.safeTarget), lo: String(st.bandLow), hi: String(st.bandHigh), from: st.bandFrom, rate: ob ? cashText(ob.rate) : "" });
+  const set = (k) => (v) => setF({ ...f, [k]: v });
+  const save = () => {
+    const car = parseMoney(f.car), tg = parseQty(f.target), lo = parseQty(f.lo), hi = parseQty(f.hi), rate = parseQty(f.rate);
+    if (!(car > 0) || !(lo >= 0 && lo < tg && tg < hi && hi <= 100) || !ISO_DAY.test(f.from)) return flash("Revisa els valors: la banda ha d'envoltar l'objectiu");
+    const products = ob && rate != null ? data.products.map((p) => p.id === ob.id ? { ...p, rate } : p) : data.products;
+    persist({ ...data, products, settings: { carTarget: car, safeTarget: tg, bandLow: lo, bandHigh: hi, bandFrom: f.from } });
+    flash("Objectius desats");
+  };
+  return h(
+    Card,
+    null,
+    h(SectionTitle, null, "Objectius i tipus"),
+    h(
+      "div",
+      { style: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14 } },
+      h(Field, { label: "Objectiu del cotxe", value: f.car, onChange: set("car"), suffix: "€" }),
+      h(Field, { label: "Tipus d'Openbank", value: f.rate, onChange: set("rate"), suffix: "%" }),
+      h(Field, { label: "Part segura objectiu", value: f.target, onChange: set("target"), suffix: "%" }),
+      h(Field, { label: "Banda s'aplica des de", value: f.from, onChange: set("from"), mono: false, type: "date" }),
+      h(Field, { label: "Banda, m\xEDnim", value: f.lo, onChange: set("lo"), suffix: "%" }),
+      h(Field, { label: "Banda, m\xE0xim", value: f.hi, onChange: set("hi"), suffix: "%" })
+    ),
+    h(Btn, { onClick: save, style: { width: "100%", marginTop: 14 } }, "Desar els objectius"),
+    h("div", { style: { fontSize: 12.5, color: T.faint, lineHeight: 1.5, marginTop: 10 } }, "L'import d'emerg\xE8ncia es canvia al Resum, quan actualitzes el cash. El tipus d'Openbank s'usa a Comparar. El bot t\xE9 els seus propis valors i no llegeix aquests.")
   );
 }
 function App() {
@@ -929,6 +1078,10 @@ function App() {
         input[type=date]::-webkit-calendar-picker-indicator { opacity: .55; }
         body { background: ${T.bg}; }
         ::-webkit-scrollbar { width: 0; height: 0; }
+        body, input, button { font-variant-numeric: tabular-nums lining-nums; }
+        input::placeholder { color: #8A949C; }
+        button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 2px solid ${T.text}; outline-offset: 2px; }
+        input:focus { background: #FFFFFF; }
       `), /* @__PURE__ */ React.createElement("header", { style: {
     position: "sticky",
     top: 0,
@@ -937,7 +1090,7 @@ function App() {
     backdropFilter: "blur(8px)",
     borderBottom: `1px solid ${T.line}`,
     padding: "14px 16px 12px"
-  } }, /* @__PURE__ */ React.createElement("div", { style: { display: "flex", alignItems: "baseline", justifyContent: "space-between" } }, /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("div", { style: { fontSize: 10.5, color: T.muted, letterSpacing: ".14em", textTransform: "uppercase" } }, tab === "resum" ? "Total estalviat" : "Valor de la cartera"), /* @__PURE__ */ React.createElement("div", { style: { fontFamily: FONT_NUM, fontSize: 30, fontWeight: 600, letterSpacing: "-.03em", marginTop: 2 } }, tab === "resum" ? eur(summarize(data, rows).total) : lastRow ? eur(lastRow.total) : "\u2014")), /* @__PURE__ */ React.createElement("div", { style: { textAlign: "right", display: tab === "resum" ? "none" : "block" } }, /* @__PURE__ */ React.createElement("div", { style: { fontSize: 10.5, color: T.muted, letterSpacing: ".08em", textTransform: "uppercase" } }, "Darrer dia"), /* @__PURE__ */ React.createElement("div", { style: { fontFamily: FONT_NUM, fontSize: 15, color: dayDelta == null ? T.faint : dayDelta >= 0 ? T.gain : T.loss, marginTop: 4 } }, dayDelta == null ? "\u2014" : `${eurSigned(dayDelta)}`), /* @__PURE__ */ React.createElement("div", { style: { fontFamily: FONT_NUM, fontSize: 11.5, color: T.faint } }, dayPct == null ? "" : pct(dayPct)))), lastRow && tab !== "resum" && /* @__PURE__ */ React.createElement("div", { style: { fontSize: 11, color: T.faint, marginTop: 6 } }, "\xDAltim registre: ", longDate(lastRow.date)), sync.enabled && (sync.pending || sync.error) && h("div", { onClick: () => setTab("ajustos"), style: { fontSize: 11, marginTop: 4, color: sync.error ? T.loss : T.amber, cursor: "pointer" } }, sync.error ? `Sense sincronitzar: ${sync.error}` : "Canvis pendents d'enviar al Worker")), backup.stale && storageOk && /* @__PURE__ */ React.createElement("button", { onClick: () => setTab("ajustos"), style: {
+  } }, /* @__PURE__ */ React.createElement("div", { style: { display: "flex", alignItems: "baseline", justifyContent: "space-between" } }, /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("div", { style: { fontSize: 14, color: T.muted } }, tab === "resum" ? "Total estalviat" : "Valor de la cartera"), /* @__PURE__ */ React.createElement("div", { style: { fontFamily: FONT_DISPLAY, fontSize: 44, fontWeight: 600, lineHeight: 1, marginTop: 2 } }, tab === "resum" ? eur(summarize(data, rows).total) : lastRow ? eur(lastRow.total) : "\u2014")), /* @__PURE__ */ React.createElement("div", { style: { textAlign: "right", display: tab === "resum" ? "none" : "block" } }, /* @__PURE__ */ React.createElement("div", { style: { fontSize: 13, color: T.muted } }, "Darrer dia"), /* @__PURE__ */ React.createElement("div", { style: { fontFamily: FONT_DISPLAY, fontSize: 20, fontWeight: 600, color: dayDelta == null ? T.faint : dayDelta >= 0 ? T.gain : T.loss, marginTop: 4 } }, dayDelta == null ? "\u2014" : `${eurSigned(dayDelta)}`), /* @__PURE__ */ React.createElement("div", { style: { fontFamily: FONT_NUM, fontSize: 11.5, color: T.faint } }, dayPct == null ? "" : pct(dayPct)))), lastRow && tab !== "resum" && /* @__PURE__ */ React.createElement("div", { style: { fontSize: 11, color: T.faint, marginTop: 6 } }, "\xDAltim registre: ", longDate(lastRow.date)), sync.enabled && (sync.pending || sync.error) && h("div", { onClick: () => setTab("ajustos"), style: { fontSize: 11, marginTop: 4, color: sync.error ? T.loss : T.amber, cursor: "pointer" } }, sync.error ? `Sense sincronitzar: ${sync.error}` : "Canvis pendents d'enviar al Worker")), backup.stale && storageOk && /* @__PURE__ */ React.createElement("button", { onClick: () => setTab("ajustos"), style: {
     width: "100%",
     textAlign: "left",
     cursor: "pointer",
@@ -955,11 +1108,11 @@ function App() {
     left: "50%",
     transform: "translateX(-50%)",
     zIndex: 50,
-    background: T.surface2,
-    border: `1px solid ${T.gain}55`,
-    color: T.text,
-    padding: "10px 16px",
-    borderRadius: 999,
+    background: T.text,
+    border: "none",
+    color: T.ink,
+    padding: "11px 16px",
+    borderRadius: 3,
     fontSize: 13.5,
     boxShadow: "0 6px 22px rgba(21,34,51,.18)",
     whiteSpace: "nowrap",
@@ -971,7 +1124,7 @@ function App() {
     setToast(null);
     autoBackup(dataRef.current, "Abans de desfer");
     persist(u);
-  }, style: { background: "none", border: "none", color: T.gain, fontWeight: 700, fontSize: 13.5, fontFamily: FONT_UI, cursor: "pointer", padding: 0 } }, "Desfer")), /* @__PURE__ */ React.createElement("nav", { style: {
+  }, style: { background: "none", border: "none", color: "#9FD3B4", fontWeight: 700, fontSize: 14, fontFamily: FONT_UI, cursor: "pointer", padding: 0, textDecoration: "underline" } }, "Desfer")), /* @__PURE__ */ React.createElement("nav", { style: {
     position: "fixed",
     bottom: 0,
     left: 0,
@@ -981,22 +1134,22 @@ function App() {
     backdropFilter: "blur(10px)",
     borderTop: `1px solid ${T.line}`,
     display: "flex",
-    padding: "8px 6px calc(10px + env(safe-area-inset-bottom))"
+    padding: "0 6px calc(10px + env(safe-area-inset-bottom))"
   } }, TABS.map((tb) => /* @__PURE__ */ React.createElement("button", { key: tb.id, onClick: () => setTab(tb.id), style: {
     flex: 1,
     background: "transparent",
     border: "none",
     cursor: "pointer",
-    padding: "6px 0",
-    color: tab === tb.id ? T.gain : T.faint,
+    padding: "0 0 4px",
+    color: tab === tb.id ? T.text : T.faint,
     fontFamily: FONT_UI,
-    fontSize: 11,
+    fontSize: 14,
     fontWeight: 600,
     display: "flex",
     flexDirection: "column",
     alignItems: "center",
-    gap: 3
-  } }, /* @__PURE__ */ React.createElement("span", { style: { fontSize: 17, lineHeight: 1 } }, tb.icon), tb.label))));
+    gap: 9
+  } }, /* @__PURE__ */ React.createElement("span", { style: { display: "block", height: 3, width: 26, background: tab === tb.id ? T.text : "transparent" } }), tb.label))));
 }
 function TabRegistre({ data, rows, etfs, persist, flash }) {
   const [date, setDate] = useState(todayISO());
@@ -1059,7 +1212,7 @@ function TabRegistre({ data, rows, etfs, persist, flash }) {
       }
     ));
   }
-  return /* @__PURE__ */ React.createElement(React.Fragment, null, adding && /* @__PURE__ */ React.createElement(AddEtfForm, { data, persist, flash, onDone: () => setAdding(false) }), /* @__PURE__ */ React.createElement(Card, { style: { padding: 0, overflow: "hidden" } }, /* @__PURE__ */ React.createElement("div", { style: { padding: "12px 14px", borderBottom: `1px solid ${T.line}`, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 } }, /* @__PURE__ */ React.createElement("div", { style: { fontSize: 11, color: T.muted, letterSpacing: ".08em", textTransform: "uppercase" } }, already ? "Editant registre" : "Nou registre"), /* @__PURE__ */ React.createElement(
+  return /* @__PURE__ */ React.createElement(React.Fragment, null, adding && /* @__PURE__ */ React.createElement(AddEtfForm, { data, persist, flash, onDone: () => setAdding(false) }), /* @__PURE__ */ React.createElement(Card, { style: { padding: 0, overflow: "hidden" } }, /* @__PURE__ */ React.createElement("div", { style: { padding: "12px 14px", borderBottom: `1px solid ${T.line}`, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 } }, /* @__PURE__ */ React.createElement("div", { style: { fontSize: 13, color: T.muted, textTransform: "none" } }, already ? "Editant registre" : "Nou registre"), /* @__PURE__ */ React.createElement(
     "input",
     {
       type: "date",
@@ -1069,7 +1222,7 @@ function TabRegistre({ data, rows, etfs, persist, flash }) {
       style: {
         background: T.ink,
         border: `1px solid ${T.line}`,
-        borderRadius: 9,
+        borderRadius: 3,
         color: T.text,
         padding: "7px 10px",
         fontFamily: FONT_NUM,
@@ -1119,7 +1272,7 @@ function TabRegistre({ data, rows, etfs, persist, flash }) {
       },
       "+ He posat o retirat diners avui"
     ));
-  })), /* @__PURE__ */ React.createElement("div", { style: { padding: 14, borderTop: `1px solid ${T.line}`, display: "flex", gap: 10 } }, /* @__PURE__ */ React.createElement(Btn, { onClick: save, style: { flex: 1 } }, already ? "Actualitzar registre" : "Desar registre"))), /* @__PURE__ */ React.createElement("div", { style: { fontSize: 12.5, color: T.faint, lineHeight: 1.55, padding: "0 2px" } }, "Escriu el valor total de cada ETF tal com el veus a Trade Republic, ja amb la compra del dia inclosa. Si has comprat, marca l'import a \xABdiners posats\xBB: aix\xED el percentatge de rendiment no es falseja."), !adding && /* @__PURE__ */ React.createElement(Btn, { kind: "ghost", onClick: () => setAdding(true) }, "Afegir un ETF nou"), isToday && rows.length > 1 && /* @__PURE__ */ React.createElement(Card, null, /* @__PURE__ */ React.createElement("div", { style: { fontSize: 11, color: T.muted, letterSpacing: ".08em", textTransform: "uppercase", marginBottom: 10 } }, "Historial complet"), /* @__PURE__ */ React.createElement("div", { style: { display: "grid", gridTemplateColumns: "1fr auto auto", gap: "2px 12px", fontSize: 10.5, color: T.faint, paddingBottom: 6, borderBottom: `1px solid ${T.line}` } }, /* @__PURE__ */ React.createElement("span", null, "Data"), /* @__PURE__ */ React.createElement("span", { style: { textAlign: "right" } }, "Valor"), /* @__PURE__ */ React.createElement("span", { style: { textAlign: "right" } }, "Guany dia")), /* @__PURE__ */ React.createElement("div", { style: { maxHeight: 420, overflowY: "auto" } }, (() => {
+  })), /* @__PURE__ */ React.createElement("div", { style: { padding: 14, borderTop: `1px solid ${T.line}`, display: "flex", gap: 10 } }, /* @__PURE__ */ React.createElement(Btn, { onClick: save, style: { flex: 1 } }, already ? "Actualitzar registre" : "Desar registre"))), /* @__PURE__ */ React.createElement("div", { style: { fontSize: 12.5, color: T.faint, lineHeight: 1.55, padding: "0 2px" } }, "Escriu el valor total de cada ETF tal com el veus a Trade Republic, ja amb la compra del dia inclosa. Si has comprat, marca l'import a \xABdiners posats\xBB: aix\xED el percentatge de rendiment no es falseja."), !adding && /* @__PURE__ */ React.createElement(Btn, { kind: "ghost", onClick: () => setAdding(true) }, "Afegir un ETF nou"), isToday && rows.length > 1 && /* @__PURE__ */ React.createElement(Card, null, /* @__PURE__ */ React.createElement("div", { style: { fontSize: 13, color: T.muted, textTransform: "none", marginBottom: 10 } }, "Historial complet"), /* @__PURE__ */ React.createElement("div", { style: { display: "grid", gridTemplateColumns: "1fr auto auto", gap: "2px 12px", fontSize: 10.5, color: T.faint, paddingBottom: 6, borderBottom: `1px solid ${T.line}` } }, /* @__PURE__ */ React.createElement("span", null, "Data"), /* @__PURE__ */ React.createElement("span", { style: { textAlign: "right" } }, "Valor"), /* @__PURE__ */ React.createElement("span", { style: { textAlign: "right" } }, "Guany dia")), /* @__PURE__ */ React.createElement("div", { style: { maxHeight: 420, overflowY: "auto" } }, (() => {
     const validRows = rows.filter((r) => r.total != null);
     const withDelta = validRows.map((r, i) => ({
       ...r,
@@ -1168,7 +1321,7 @@ function AddEtfForm({ data, persist, flash, onDone }) {
     flash(`${etf.ticker} afegit`);
     onDone();
   };
-  return /* @__PURE__ */ React.createElement(Card, { style: { borderColor: `${T.gain}55` } }, /* @__PURE__ */ React.createElement("div", { style: { fontSize: 11, color: T.gain, letterSpacing: ".08em", textTransform: "uppercase", marginBottom: 12 } }, "Afegir ETF"), /* @__PURE__ */ React.createElement("div", { style: { display: "flex", gap: 7, flexWrap: "wrap", marginBottom: 12 } }, SUGG.map((s) => /* @__PURE__ */ React.createElement("button", { key: s.t, onClick: () => {
+  return /* @__PURE__ */ React.createElement(Card, { style: { borderColor: `${T.gain}55` } }, /* @__PURE__ */ React.createElement("div", { style: { fontSize: 13, color: T.gain, textTransform: "none", marginBottom: 12 } }, "Afegir ETF"), /* @__PURE__ */ React.createElement("div", { style: { display: "flex", gap: 7, flexWrap: "wrap", marginBottom: 12 } }, SUGG.map((s) => /* @__PURE__ */ React.createElement("button", { key: s.t, onClick: () => {
     setTicker(s.t);
     setName(s.n);
   }, style: {
@@ -1180,14 +1333,14 @@ function AddEtfForm({ data, persist, flash, onDone }) {
     fontSize: 12,
     cursor: "pointer",
     fontFamily: FONT_UI
-  } }, s.t))), /* @__PURE__ */ React.createElement("div", { style: { display: "flex", flexDirection: "column", gap: 12 } }, /* @__PURE__ */ React.createElement(Field, { label: "Ticker", value: ticker, onChange: (v) => setTicker(v), placeholder: "IWDA", mono: false }), /* @__PURE__ */ React.createElement(Field, { label: "Nom (opcional)", value: name, onChange: setName, placeholder: "iShares Core MSCI World", mono: false }), /* @__PURE__ */ React.createElement(Field, { label: "Valor actual de la posici\xF3", value, onChange: setValue, placeholder: "0,00", suffix: "\u20AC" }), /* @__PURE__ */ React.createElement(Field, { label: "Diners posats fins ara (deixa-ho buit si \xE9s una compra nova)", value: invested, onChange: setInvested, placeholder: "el que has invertit en total", suffix: "\u20AC" }), /* @__PURE__ */ React.createElement("label", { style: { display: "block" } }, /* @__PURE__ */ React.createElement("div", { style: { fontSize: 11, color: T.muted, letterSpacing: ".06em", textTransform: "uppercase", marginBottom: 5 } }, "Data d'inici del seguiment"), /* @__PURE__ */ React.createElement(
+  } }, s.t))), /* @__PURE__ */ React.createElement("div", { style: { display: "flex", flexDirection: "column", gap: 12 } }, /* @__PURE__ */ React.createElement(Field, { label: "Ticker", value: ticker, onChange: (v) => setTicker(v), placeholder: "IWDA", mono: false }), /* @__PURE__ */ React.createElement(Field, { label: "Nom (opcional)", value: name, onChange: setName, placeholder: "iShares Core MSCI World", mono: false }), /* @__PURE__ */ React.createElement(Field, { label: "Valor actual de la posici\xF3", value, onChange: setValue, placeholder: "0,00", suffix: "\u20AC" }), /* @__PURE__ */ React.createElement(Field, { label: "Diners posats fins ara (deixa-ho buit si \xE9s una compra nova)", value: invested, onChange: setInvested, placeholder: "el que has invertit en total", suffix: "\u20AC" }), /* @__PURE__ */ React.createElement("label", { style: { display: "block" } }, /* @__PURE__ */ React.createElement("div", { style: { fontSize: 13, color: T.muted, textTransform: "none", marginBottom: 5 } }, "Data d'inici del seguiment"), /* @__PURE__ */ React.createElement(
     "input",
     {
       type: "date",
       value: date,
       max: todayISO(),
       onChange: (e) => setDate(e.target.value),
-      style: { width: "100%", boxSizing: "border-box", background: T.ink, border: `1px solid ${T.line}`, borderRadius: 10, color: T.text, padding: "12px", fontFamily: FONT_NUM, fontSize: 15 }
+      style: { width: "100%", boxSizing: "border-box", background: T.ink, border: `1px solid ${T.line}`, borderRadius: 3, color: T.text, padding: "12px", fontFamily: FONT_NUM, fontSize: 15 }
     }
   ))), /* @__PURE__ */ React.createElement("div", { style: { display: "flex", gap: 10, marginTop: 14 } }, /* @__PURE__ */ React.createElement(Btn, { onClick: submit, style: { flex: 1 } }, "Afegir"), /* @__PURE__ */ React.createElement(Btn, { kind: "ghost", onClick: onDone }, "Cancel\xB7lar")));
 }
@@ -1238,7 +1391,7 @@ function TabCartera({ data, rows, etfs }) {
       big: true,
       sub: twrAnn != null ? `${pct(twrAnn)} anual equivalent` : `${Math.round(days)} dies de seguiment`
     }
-  )), /* @__PURE__ */ React.createElement("div", { style: { height: 1, background: T.line, margin: "14px 0" } }), /* @__PURE__ */ React.createElement("div", { style: { fontSize: 12.5, color: T.faint, lineHeight: 1.5 } }, isAllTime ? /* @__PURE__ */ React.createElement(React.Fragment, null, "El ", /* @__PURE__ */ React.createElement("b", { style: { color: T.muted } }, "guany"), " \xE9s quant m\xE9s val la cartera del que hi has posat mai (inclou-hi qualsevol guany d'abans de comen\xE7ar a fer-ne seguiment aqu\xED, si n'hi havia). Per aix\xF2 pot no coincidir amb els per\xEDodes curts, que nom\xE9s miren el seu propi tram. El", " ", /* @__PURE__ */ React.createElement("b", { style: { color: T.muted } }, "rendiment real"), " \xE9s el n\xFAmero honest per comparar amb un dip\xF2sit.") : /* @__PURE__ */ React.createElement(React.Fragment, null, "El ", /* @__PURE__ */ React.createElement("b", { style: { color: T.muted } }, "guany"), " \xE9s quant ha canviat el valor des del ", shortDate(periodStart), ", sense comptar el que hi has afegit o tret pel mig. El ", /* @__PURE__ */ React.createElement("b", { style: { color: T.muted } }, "rendiment real"), " \xE9s el mateix en percentatge \u2014 comparable amb un dip\xF2sit nom\xE9s per aquest tram."))), /* @__PURE__ */ React.createElement(Card, null, /* @__PURE__ */ React.createElement("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "baseline", marginBottom: 4 } }, /* @__PURE__ */ React.createElement("div", { style: { fontSize: 13, fontWeight: 600 } }, "Valor i diners posats"), /* @__PURE__ */ React.createElement("div", { style: { fontFamily: FONT_NUM, fontSize: 12.5, color: periodTwr >= 0 ? T.gain : T.loss } }, pct(periodTwr), " al per\xEDode")), /* @__PURE__ */ React.createElement("div", { style: { marginBottom: 8 } }, /* @__PURE__ */ React.createElement(Chip, { color: T.text, label: "Valor" }), /* @__PURE__ */ React.createElement(Chip, { color: T.amber, label: "Diners posats", dashed: true }), /* @__PURE__ */ React.createElement(Chip, { color: T.gain, label: "Franja de guany" })), /* @__PURE__ */ React.createElement(GainBandChart, { rows: filtered })), etfs.length > 1 && /* @__PURE__ */ React.createElement(Card, null, /* @__PURE__ */ React.createElement("div", { style: { fontSize: 13, fontWeight: 600, marginBottom: 8 } }, "Cada ETF per separat"), /* @__PURE__ */ React.createElement("div", { style: { marginBottom: 6 } }, /* @__PURE__ */ React.createElement(Chip, { color: T.text, label: "Cartera" }), etfs.map((e, i) => /* @__PURE__ */ React.createElement(Chip, { key: e.id, color: e.color || SERIES_COLORS[i % SERIES_COLORS.length], label: e.ticker }))), /* @__PURE__ */ React.createElement(CompareChart, { rows: filtered, etfs }), /* @__PURE__ */ React.createElement("div", { style: { fontSize: 12, color: T.faint, marginTop: 8, lineHeight: 1.5 } }, "Cada l\xEDnia comen\xE7a a 100 el primer dia del per\xEDode, o el dia del seu primer registre si \xE9s posterior. Aix\xED pots comparar un ETF de 300 \u20AC amb un de 5.000 \u20AC.")), /* @__PURE__ */ React.createElement("div", { style: { fontSize: 11, color: T.muted, letterSpacing: ".08em", textTransform: "uppercase", marginTop: 4 } }, "Posicions"), etfs.map((e, i) => {
+  )), /* @__PURE__ */ React.createElement("div", { style: { height: 1, background: T.line, margin: "14px 0" } }), /* @__PURE__ */ React.createElement("div", { style: { fontSize: 12.5, color: T.faint, lineHeight: 1.5 } }, isAllTime ? /* @__PURE__ */ React.createElement(React.Fragment, null, "El ", /* @__PURE__ */ React.createElement("b", { style: { color: T.muted } }, "guany"), " \xE9s quant m\xE9s val la cartera del que hi has posat mai (inclou-hi qualsevol guany d'abans de comen\xE7ar a fer-ne seguiment aqu\xED, si n'hi havia). Per aix\xF2 pot no coincidir amb els per\xEDodes curts, que nom\xE9s miren el seu propi tram. El", " ", /* @__PURE__ */ React.createElement("b", { style: { color: T.muted } }, "rendiment real"), " \xE9s el n\xFAmero honest per comparar amb un dip\xF2sit.") : /* @__PURE__ */ React.createElement(React.Fragment, null, "El ", /* @__PURE__ */ React.createElement("b", { style: { color: T.muted } }, "guany"), " \xE9s quant ha canviat el valor des del ", shortDate(periodStart), ", sense comptar el que hi has afegit o tret pel mig. El ", /* @__PURE__ */ React.createElement("b", { style: { color: T.muted } }, "rendiment real"), " \xE9s el mateix en percentatge \u2014 comparable amb un dip\xF2sit nom\xE9s per aquest tram."))), /* @__PURE__ */ React.createElement(Card, null, /* @__PURE__ */ React.createElement("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "baseline", marginBottom: 4 } }, /* @__PURE__ */ React.createElement("div", { style: { fontFamily: FONT_DISPLAY, fontSize: 19, fontWeight: 600 } }, "Valor i diners posats"), /* @__PURE__ */ React.createElement("div", { style: { fontFamily: FONT_NUM, fontSize: 12.5, color: periodTwr >= 0 ? T.gain : T.loss } }, pct(periodTwr), " al per\xEDode")), /* @__PURE__ */ React.createElement("div", { style: { marginBottom: 8 } }, /* @__PURE__ */ React.createElement(Chip, { color: T.text, label: "Valor" }), /* @__PURE__ */ React.createElement(Chip, { color: T.amber, label: "Diners posats", dashed: true }), /* @__PURE__ */ React.createElement(Chip, { color: T.gain, label: "Franja de guany" })), /* @__PURE__ */ React.createElement(GainBandChart, { rows: filtered })), etfs.length > 1 && /* @__PURE__ */ React.createElement(Card, null, /* @__PURE__ */ React.createElement("div", { style: { fontFamily: FONT_DISPLAY, fontSize: 19, fontWeight: 600, marginBottom: 8 } }, "Cada ETF per separat"), /* @__PURE__ */ React.createElement("div", { style: { marginBottom: 6 } }, /* @__PURE__ */ React.createElement(Chip, { color: T.text, label: "Cartera" }), etfs.map((e, i) => /* @__PURE__ */ React.createElement(Chip, { key: e.id, color: e.color || SERIES_COLORS[i % SERIES_COLORS.length], label: e.ticker }))), /* @__PURE__ */ React.createElement(CompareChart, { rows: filtered, etfs }), /* @__PURE__ */ React.createElement("div", { style: { fontSize: 12, color: T.faint, marginTop: 8, lineHeight: 1.5 } }, "Cada l\xEDnia comen\xE7a a 100 el primer dia del per\xEDode, o el dia del seu primer registre si \xE9s posterior. Aix\xED pots comparar un ETF de 300 \u20AC amb un de 5.000 \u20AC.")), /* @__PURE__ */ React.createElement("div", { style: { fontSize: 13, color: T.muted, textTransform: "none", marginTop: 4 } }, "Posicions"), etfs.map((e, i) => {
     const cur = last.per[e.id];
     if (!cur || cur.value == null) return null;
     const color = e.color || SERIES_COLORS[i % SERIES_COLORS.length];
@@ -1282,7 +1435,7 @@ function TabComparar({ data, rows, etfs, persist }) {
     setSel(p.id);
   };
   const removeProduct = (id) => persist({ ...data, products: data.products.filter((p) => p.id !== id) });
-  return /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(Card, null, /* @__PURE__ */ React.createElement("div", { style: { fontSize: 11, color: T.muted, letterSpacing: ".08em", textTransform: "uppercase" } }, "La teva cartera, tradu\xEFda a TAE"), /* @__PURE__ */ React.createElement("div", { style: { fontFamily: FONT_NUM, fontSize: 34, fontWeight: 600, color: equivRate == null ? T.faint : equivRate >= 0 ? T.gain : T.loss, margin: "6px 0 4px", letterSpacing: "-.03em" } }, equivRate == null ? "\u2014" : `${nf(2).format(equivRate)} %`), /* @__PURE__ */ React.createElement("div", { style: { fontSize: 12.5, color: T.faint, lineHeight: 1.55 } }, "\xC9s el tipus que hauria hagut de tenir un dip\xF2sit perqu\xE8, amb exactament les mateixes aportacions i en les mateixes dates, acab\xE9s amb els mateixos ", eur(last.total, 0), " que tens ara.", product ? ` Comparaci\xF3 directa amb el ${nf(2).format(product.rate)} % de ${product.name}.` : ""), /* @__PURE__ */ React.createElement("div", { style: { height: 1, background: T.line, margin: "13px 0" } }), /* @__PURE__ */ React.createElement("div", { style: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14 } }, /* @__PURE__ */ React.createElement(Stat, { label: "Rendiment real", value: pct(twr), color: twr >= 0 ? T.gain : T.loss, sub: `en ${Math.round(days)} dies` }), /* @__PURE__ */ React.createElement(Stat, { label: "Equivalent anual", value: twrAnn == null ? "poc historial" : pct(twrAnn), color: twrAnn == null ? T.faint : twrAnn >= 0 ? T.gain : T.loss }))), /* @__PURE__ */ React.createElement(Card, null, /* @__PURE__ */ React.createElement("div", { style: { fontSize: 13, fontWeight: 600, marginBottom: 10 } }, "Productes que comparo"), /* @__PURE__ */ React.createElement("div", { style: { display: "flex", flexDirection: "column", gap: 8 } }, data.products.map((p) => {
+  return /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(Card, null, /* @__PURE__ */ React.createElement("div", { style: { fontSize: 13, color: T.muted, textTransform: "none" } }, "La teva cartera, tradu\xEFda a TAE"), /* @__PURE__ */ React.createElement("div", { style: { fontFamily: FONT_NUM, fontSize: 34, fontWeight: 600, color: equivRate == null ? T.faint : equivRate >= 0 ? T.gain : T.loss, margin: "6px 0 4px", letterSpacing: "-.03em" } }, equivRate == null ? "\u2014" : `${nf(2).format(equivRate)} %`), /* @__PURE__ */ React.createElement("div", { style: { fontSize: 12.5, color: T.faint, lineHeight: 1.55 } }, "\xC9s el tipus que hauria hagut de tenir un dip\xF2sit perqu\xE8, amb exactament les mateixes aportacions i en les mateixes dates, acab\xE9s amb els mateixos ", eur(last.total, 0), " que tens ara.", product ? ` Comparaci\xF3 directa amb el ${nf(2).format(product.rate)} % de ${product.name}.` : ""), /* @__PURE__ */ React.createElement("div", { style: { height: 1, background: T.line, margin: "13px 0" } }), /* @__PURE__ */ React.createElement("div", { style: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14 } }, /* @__PURE__ */ React.createElement(Stat, { label: "Rendiment real", value: pct(twr), color: twr >= 0 ? T.gain : T.loss, sub: `en ${Math.round(days)} dies` }), /* @__PURE__ */ React.createElement(Stat, { label: "Equivalent anual", value: twrAnn == null ? "poc historial" : pct(twrAnn), color: twrAnn == null ? T.faint : twrAnn >= 0 ? T.gain : T.loss }))), /* @__PURE__ */ React.createElement(Card, null, /* @__PURE__ */ React.createElement("div", { style: { fontFamily: FONT_DISPLAY, fontSize: 19, fontWeight: 600, marginBottom: 10 } }, "Productes que comparo"), /* @__PURE__ */ React.createElement("div", { style: { display: "flex", flexDirection: "column", gap: 8 } }, data.products.map((p) => {
     const s = simulateFixed(rows, p.rate);
     const fin = s[s.length - 1].bal;
     const d = last.total - fin;
@@ -1290,7 +1443,7 @@ function TabComparar({ data, rows, etfs, persist }) {
     return /* @__PURE__ */ React.createElement("div", { key: p.id, onClick: () => setSel(p.id), style: {
       border: `1px solid ${active ? T.gain : T.line}`,
       background: active ? `${T.gain}12` : T.surface2,
-      borderRadius: 11,
+      borderRadius: 3,
       padding: 12,
       cursor: "pointer"
     } }, /* @__PURE__ */ React.createElement("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10 } }, /* @__PURE__ */ React.createElement("div", { style: { minWidth: 0 } }, /* @__PURE__ */ React.createElement("div", { style: { fontSize: 14, fontWeight: 600 } }, p.name), /* @__PURE__ */ React.createElement("div", { style: { fontFamily: FONT_NUM, fontSize: 12, color: T.amber } }, nf(2).format(p.rate), " % TAE"), p.note && /* @__PURE__ */ React.createElement("div", { style: { fontSize: 11, color: T.faint, marginTop: 2 } }, p.note)), /* @__PURE__ */ React.createElement("div", { style: { textAlign: "right", flexShrink: 0 } }, /* @__PURE__ */ React.createElement("div", { style: { fontFamily: FONT_NUM, fontSize: 14 } }, eur(fin, 0)), /* @__PURE__ */ React.createElement("div", { style: { fontFamily: FONT_NUM, fontSize: 12, color: d >= 0 ? T.gain : T.loss } }, d >= 0 ? "ETF guanyen " : "hi perds ", eurSigned(Math.abs(d), 0).replace("+", "")))), active && /* @__PURE__ */ React.createElement(
@@ -1304,16 +1457,16 @@ function TabComparar({ data, rows, etfs, persist }) {
       },
       "Treure aquest producte"
     ));
-  })), /* @__PURE__ */ React.createElement("div", { style: { display: "flex", gap: 8, marginTop: 12, alignItems: "flex-end" } }, /* @__PURE__ */ React.createElement("div", { style: { flex: 2 } }, /* @__PURE__ */ React.createElement(Field, { label: "Producte nou", value: newName, onChange: setNewName, placeholder: "Dip\xF2sit Raisin", mono: false })), /* @__PURE__ */ React.createElement("div", { style: { flex: 1 } }, /* @__PURE__ */ React.createElement(Field, { label: "TAE", value: newRate, onChange: setNewRate, placeholder: "2,80", suffix: "%" })), /* @__PURE__ */ React.createElement(Btn, { kind: "flat", onClick: addProduct, style: { padding: "12px 14px" } }, "+"))), product && /* @__PURE__ */ React.createElement(Card, null, /* @__PURE__ */ React.createElement("div", { style: { fontSize: 13, fontWeight: 600, marginBottom: 3 } }, "Els mateixos diners, als dos llocs"), /* @__PURE__ */ React.createElement("div", { style: { fontSize: 12, color: T.faint, marginBottom: 10 } }, "Cada aportaci\xF3 que has fet als ETF, posada el mateix dia a ", product.name, "."), /* @__PURE__ */ React.createElement(SimChart, { rows, sim, productName: product.name }), /* @__PURE__ */ React.createElement("div", { style: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14, marginTop: 12 } }, /* @__PURE__ */ React.createElement(Stat, { label: "Els teus ETF", value: eur(last.total, 0), color: T.text }), /* @__PURE__ */ React.createElement(Stat, { label: product.name, value: eur(simFinal, 0), color: T.amber })), /* @__PURE__ */ React.createElement("div", { style: {
+  })), /* @__PURE__ */ React.createElement("div", { style: { display: "flex", gap: 8, marginTop: 12, alignItems: "flex-end" } }, /* @__PURE__ */ React.createElement("div", { style: { flex: 2 } }, /* @__PURE__ */ React.createElement(Field, { label: "Producte nou", value: newName, onChange: setNewName, placeholder: "Dip\xF2sit Raisin", mono: false })), /* @__PURE__ */ React.createElement("div", { style: { flex: 1 } }, /* @__PURE__ */ React.createElement(Field, { label: "TAE", value: newRate, onChange: setNewRate, placeholder: "2,80", suffix: "%" })), /* @__PURE__ */ React.createElement(Btn, { kind: "flat", onClick: addProduct, style: { padding: "12px 14px" } }, "+"))), product && /* @__PURE__ */ React.createElement(Card, null, /* @__PURE__ */ React.createElement("div", { style: { fontFamily: FONT_DISPLAY, fontSize: 19, fontWeight: 600, marginBottom: 3 } }, "Els mateixos diners, als dos llocs"), /* @__PURE__ */ React.createElement("div", { style: { fontSize: 12, color: T.faint, marginBottom: 10 } }, "Cada aportaci\xF3 que has fet als ETF, posada el mateix dia a ", product.name, "."), /* @__PURE__ */ React.createElement(SimChart, { rows, sim, productName: product.name }), /* @__PURE__ */ React.createElement("div", { style: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14, marginTop: 12 } }, /* @__PURE__ */ React.createElement(Stat, { label: "Els teus ETF", value: eur(last.total, 0), color: T.text }), /* @__PURE__ */ React.createElement(Stat, { label: product.name, value: eur(simFinal, 0), color: T.amber })), /* @__PURE__ */ React.createElement("div", { style: {
     marginTop: 12,
     padding: 12,
-    borderRadius: 10,
+    borderRadius: 3,
     background: diff >= 0 ? `${T.gain}14` : `${T.loss}14`,
     border: `1px solid ${diff >= 0 ? T.gain : T.loss}44`,
     fontSize: 13,
     lineHeight: 1.5,
     color: T.text
-  } }, diff >= 0 ? /* @__PURE__ */ React.createElement(React.Fragment, null, "Fins avui els ETF van ", /* @__PURE__ */ React.createElement("b", { style: { color: T.gain } }, eur(Math.abs(diff), 0), " per davant"), " de ", product.name, ". Recorda que aquesta difer\xE8ncia pot desapar\xE8ixer en una setmana dolenta: el dip\xF2sit no baixa mai, els ETF s\xED.") : /* @__PURE__ */ React.createElement(React.Fragment, null, "Fins avui els ETF van ", /* @__PURE__ */ React.createElement("b", { style: { color: T.loss } }, eur(Math.abs(diff), 0), " per darrere"), " de ", product.name, ". Amb pocs mesos de seguiment aix\xF2 \xE9s normal i no vol dir que l'estrat\xE8gia estigui malament."))), /* @__PURE__ */ React.createElement(Card, null, /* @__PURE__ */ React.createElement("div", { style: { fontSize: 13, fontWeight: 600, marginBottom: 8 } }, "Tot a base 100"), /* @__PURE__ */ React.createElement("div", { style: { marginBottom: 6 } }, /* @__PURE__ */ React.createElement(Chip, { color: T.text, label: "Cartera" }), etfs.map((e, i) => /* @__PURE__ */ React.createElement(Chip, { key: e.id, color: e.color || SERIES_COLORS[i % SERIES_COLORS.length], label: e.ticker })), product && /* @__PURE__ */ React.createElement(Chip, { color: T.amber, label: product.name, dashed: true })), /* @__PURE__ */ React.createElement(
+  } }, diff >= 0 ? /* @__PURE__ */ React.createElement(React.Fragment, null, "Fins avui els ETF van ", /* @__PURE__ */ React.createElement("b", { style: { color: T.gain } }, eur(Math.abs(diff), 0), " per davant"), " de ", product.name, ". Recorda que aquesta difer\xE8ncia pot desapar\xE8ixer en una setmana dolenta: el dip\xF2sit no baixa mai, els ETF s\xED.") : /* @__PURE__ */ React.createElement(React.Fragment, null, "Fins avui els ETF van ", /* @__PURE__ */ React.createElement("b", { style: { color: T.loss } }, eur(Math.abs(diff), 0), " per darrere"), " de ", product.name, ". Amb pocs mesos de seguiment aix\xF2 \xE9s normal i no vol dir que l'estrat\xE8gia estigui malament."))), /* @__PURE__ */ React.createElement(Card, null, /* @__PURE__ */ React.createElement("div", { style: { fontFamily: FONT_DISPLAY, fontSize: 19, fontWeight: 600, marginBottom: 8 } }, "Tot a base 100"), /* @__PURE__ */ React.createElement("div", { style: { marginBottom: 6 } }, /* @__PURE__ */ React.createElement(Chip, { color: T.text, label: "Cartera" }), etfs.map((e, i) => /* @__PURE__ */ React.createElement(Chip, { key: e.id, color: e.color || SERIES_COLORS[i % SERIES_COLORS.length], label: e.ticker })), product && /* @__PURE__ */ React.createElement(Chip, { color: T.amber, label: product.name, dashed: true })), /* @__PURE__ */ React.createElement(
     CompareChart,
     {
       rows,
@@ -1359,7 +1512,7 @@ function SimChart({ rows, sim, productName }) {
   ), /* @__PURE__ */ React.createElement(Tooltip, { content: ({ active, payload, label }) => {
     if (!active || !(payload == null ? void 0 : payload.length)) return null;
     const d = payload[0].payload;
-    return /* @__PURE__ */ React.createElement("div", { style: { background: T.surface, border: `1px solid ${T.line}`, borderRadius: 10, padding: "9px 11px", fontFamily: FONT_UI, fontSize: 12, boxShadow: "0 4px 16px rgba(21,34,51,.12)" } }, /* @__PURE__ */ React.createElement("div", { style: { color: T.muted, marginBottom: 5 } }, longDate(label)), /* @__PURE__ */ React.createElement(Row, { k: "ETF", v: eur(d.etf), c: T.text }), /* @__PURE__ */ React.createElement(Row, { k: productName, v: eur(d.fix), c: T.amber }), /* @__PURE__ */ React.createElement(Row, { k: "Difer\xE8ncia", v: eurSigned(d.etf - d.fix), c: d.etf - d.fix >= 0 ? T.gain : T.loss }));
+    return /* @__PURE__ */ React.createElement("div", { style: { background: T.surface, border: `1px solid ${T.line}`, borderRadius: 3, padding: "9px 11px", fontFamily: FONT_UI, fontSize: 12, boxShadow: "0 4px 16px rgba(21,34,51,.12)" } }, /* @__PURE__ */ React.createElement("div", { style: { color: T.muted, marginBottom: 5 } }, longDate(label)), /* @__PURE__ */ React.createElement(Row, { k: "ETF", v: eur(d.etf), c: T.text }), /* @__PURE__ */ React.createElement(Row, { k: productName, v: eur(d.fix), c: T.amber }), /* @__PURE__ */ React.createElement(Row, { k: "Difer\xE8ncia", v: eurSigned(d.etf - d.fix), c: d.etf - d.fix >= 0 ? T.gain : T.loss }));
   } }), /* @__PURE__ */ React.createElement(Line, { dataKey: "fix", stroke: T.amber, strokeWidth: 1.8, strokeDasharray: "5 3", dot: false, isAnimationActive: false }), /* @__PURE__ */ React.createElement(Line, { dataKey: "etf", stroke: T.text, strokeWidth: 2.3, dot: false, isAnimationActive: false })));
 }
 function EtfConfig({ e, data, persist, flash, onDone }) {
@@ -1405,7 +1558,7 @@ function TabAjustos({ data, rows, persist, flash, sync, setSync, persistent, syn
   const [backups, setBackups] = useState(listAutoBackups);
   const rawRef = useRef(null);
   const fileRef = useRef(null);
-  const title = (t, extra) => h("div", { style: { fontSize: 13, fontWeight: 600, marginBottom: 10, ...extra } }, t);
+  const title = (t, extra) => h("div", { style: { fontFamily: FONT_DISPLAY, fontSize: 19, fontWeight: 600, marginBottom: 10, ...extra } }, t);
   const note = (t, color) => h("div", { style: { fontSize: 12, color: color || T.faint, marginTop: 10, lineHeight: 1.5 } }, t);
   const stamp = () => nowISO();
   const toggleArchive = (id) => {
@@ -1524,7 +1677,7 @@ function TabAjustos({ data, rows, persist, flash, sync, setSync, persistent, syn
   };
   const backupAge = backupStatus(data);
   const snapDates = Object.keys(data.snapshots).sort().reverse();
-  const area = (props) => h("textarea", { ...props, style: { width: "100%", boxSizing: "border-box", height: 110, background: T.ink, border: `1px solid ${T.line}`, borderRadius: 10, color: T.text, padding: 12, fontFamily: FONT_NUM, fontSize: 11.5, outline: "none", resize: "vertical" } });
+  const area = (props) => h("textarea", { ...props, style: { width: "100%", boxSizing: "border-box", height: 110, background: T.ink, border: `1px solid ${T.line}`, borderRadius: 3, color: T.text, padding: 12, fontFamily: FONT_NUM, fontSize: 11.5, outline: "none", resize: "vertical" } });
   const active = data.etfs.filter((e) => !e.archived);
   return h(
     React.Fragment,
@@ -1539,17 +1692,21 @@ function TabAjustos({ data, rows, persist, flash, sync, setSync, persistent, syn
         { key: e.id, style: { borderBottom: `1px solid ${T.line}55` } },
         h(
           "div",
-          { style: { display: "flex", alignItems: "center", gap: 8, padding: "10px 0" } },
-          h("span", { style: { width: 8, height: 8, borderRadius: 3, background: e.color || SERIES_COLORS[i % SERIES_COLORS.length], flexShrink: 0 } }),
+          { style: { display: "flex", gap: 12, padding: "12px 0" } },
+          h("span", { style: { width: 4, alignSelf: "stretch", background: e.color || SERIES_COLORS[i % SERIES_COLORS.length], flexShrink: 0, opacity: e.archived ? 0.4 : 1 } }),
           h(
             "div",
-            { style: { flex: 1, minWidth: 0 }, onClick: () => setEditing(editing === e.id ? null : e.id) },
-            h("div", { style: { fontSize: 14, fontWeight: 600, opacity: e.archived ? 0.45 : 1 } }, e.ticker, " ", e.archived && h("span", { style: { fontSize: 11, color: T.faint, fontWeight: 400 } }, "\xB7 venut")),
-            h("div", { style: { fontSize: 11.5, color: T.faint, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, e.archived ? e.name : autoPlanText(e))
-          ),
-          !e.archived && h(Btn, { small: true, kind: "flat", onClick: () => setEditing(editing === e.id ? null : e.id) }, "Configurar"),
-          h(Btn, { small: true, kind: "ghost", onClick: () => toggleArchive(e.id) }, e.archived ? "Reactivar" : "Venut"),
-          h(ConfirmBtn, { onConfirm: () => deleteEtf(e), label: "Segur?" }, "Esborrar")
+            { style: { flex: 1, minWidth: 0 } },
+            h("div", { style: { display: "flex", alignItems: "baseline", gap: 8 } }, h("span", { style: { fontSize: 16, fontWeight: 600, opacity: e.archived ? 0.45 : 1 } }, e.ticker), h("span", { style: { fontSize: 13, color: T.faint, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, e.archived ? "venut" : e.name)),
+            !e.archived && h("div", { style: { fontSize: 13, color: yahooOf(e) ? T.muted : T.amber, marginTop: 2, lineHeight: 1.4 } }, autoPlanText(e)),
+            h(
+              "div",
+              { style: { display: "flex", gap: 8, marginTop: 9 } },
+              !e.archived && h(Btn, { small: true, kind: editing === e.id ? "primary" : "flat", onClick: () => setEditing(editing === e.id ? null : e.id) }, "Configurar"),
+              h(Btn, { small: true, kind: "ghost", onClick: () => toggleArchive(e.id) }, e.archived ? "Reactivar" : "Marcar venut"),
+              h(ConfirmBtn, { onConfirm: () => deleteEtf(e), label: "Segur?", style: { marginLeft: "auto" } }, "Esborrar")
+            )
+          )
         ),
         editing === e.id && h(EtfConfig, { e, data, persist, flash, onDone: () => setEditing(null) })
       )),
@@ -1561,14 +1718,13 @@ function TabAjustos({ data, rows, persist, flash, sync, setSync, persistent, syn
       h(
         "div",
         { style: { display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10 } },
-        h("div", null, h("div", { style: { fontSize: 13, fontWeight: 600 } }, "Registre autom\xE0tic del bot"), h("div", { style: { fontSize: 11.5, color: data.autoRecord ? T.gain : T.faint, marginTop: 2 } }, data.autoRecord ? "Activat \xB7 cada dia de mercat a les 17:45" : "Desactivat")),
+        h("div", null, h("div", { style: { fontFamily: FONT_DISPLAY, fontSize: 19, fontWeight: 600 } }, "Registre autom\xE0tic del bot"), h("div", { style: { fontSize: 11.5, color: data.autoRecord ? T.gain : T.faint, marginTop: 2 } }, data.autoRecord ? "Activat \xB7 cada dia de mercat a les 17:45" : "Desactivat")),
         h(Btn, { small: true, kind: data.autoRecord ? "ghost" : "primary", onClick: () => {
           persist({ ...data, autoRecord: !data.autoRecord });
           flash(data.autoRecord ? "Registre autom\xE0tic desactivat" : "Registre autom\xE0tic activat");
         } }, data.autoRecord ? "Desactivar" : "Activar")
       ),
       note("El bot escriu el valor de cada ETF amb el preu de tancament europeu. Mai toca un valor que ja hagis escrit, i el que escrius tu sempre mana. A l'app el veur\xE0s marcat com a \xABbot\xBB."),
-      data.autoRecord && h("div", { style: { marginTop: 8 } }, active.map((e) => h("div", { key: e.id, style: { fontSize: 12, padding: "3px 0", color: yahooOf(e) ? T.muted : T.amber } }, h("b", null, e.ticker), ": ", autoPlanText(e)))),
       !sync.enabled && note("Cal tenir activada la sincronitzaci\xF3 amb el Worker (m\xE9s avall).", T.amber)
     ),
     h(
@@ -1584,7 +1740,7 @@ function TabAjustos({ data, rows, persist, flash, sync, setSync, persistent, syn
           h(
             "div",
             null,
-            h("div", { style: { fontFamily: FONT_NUM, fontSize: 13 } }, longDate(d), auto ? h("span", { style: { fontFamily: FONT_UI, fontSize: 10.5, color: T.gain, marginLeft: 6 } }, "bot") : null),
+            h("div", { style: { fontFamily: FONT_NUM, fontSize: 13 } }, longDate(d), auto ? h("span", { style: { fontFamily: FONT_UI, fontSize: 13, color: T.gain, marginLeft: 6 } }, "bot") : null),
             h("div", { style: { fontSize: 11.5, color: T.faint, fontFamily: FONT_NUM } }, eur(row == null ? void 0 : row.total), (row == null ? void 0 : row.flow) ? ` \xB7 moviment ${eurSigned(row.flow, 0)}` : "")
           ),
           h(ConfirmBtn, { onConfirm: () => deleteSnapshot(d), label: "Segur?" }, "Esborrar")
@@ -1598,7 +1754,7 @@ function TabAjustos({ data, rows, persist, flash, sync, setSync, persistent, syn
       h(
         "div",
         { style: { display: "flex", justifyContent: "space-between", alignItems: "baseline", marginBottom: 4 } },
-        h("div", { style: { fontSize: 13, fontWeight: 600 } }, "C\xF2pia de seguretat"),
+        h("div", { style: { fontFamily: FONT_DISPLAY, fontSize: 19, fontWeight: 600 } }, "C\xF2pia de seguretat"),
         h("div", { style: { fontSize: 11.5, fontFamily: FONT_NUM, color: backupAge.stale ? T.amber : T.faint } }, backupAge.label)
       ),
       h("div", { style: { fontSize: 12.5, color: T.faint, marginBottom: 12, lineHeight: 1.5 } }, "Desa un fitxer cada dues setmanes (Drive, el correu o el teu xat de Telegram): amb ell ho recuperes tot."),
@@ -1643,6 +1799,7 @@ function TabAjustos({ data, rows, persist, flash, sync, setSync, persistent, syn
         h(ConfirmBtn, { kind: "ghost", onConfirm: () => recover(b), label: "Segur?" }, "Recuperar")
       ))
     ),
+    h(GoalsCard, { data, persist, flash }),
     h(SyncCard, { sync, setSync, data, flash, syncNow, writeLocal }),
     h(
       Card,
@@ -1651,7 +1808,7 @@ function TabAjustos({ data, rows, persist, flash, sync, setSync, persistent, syn
       h(ConfirmBtn, { small: false, onConfirm: wipe, label: "Segur? Toca per esborrar-ho tot", style: { width: "100%" } }, "Esborrar tots els ETF i registres"),
       note("Abans fa una c\xF2pia autom\xE0tica i atura la sincronitzaci\xF3, perqu\xE8 no s'esborri tamb\xE9 al Worker. El cash del Resum es conserva.")
     ),
-    h("div", { style: { textAlign: "center", color: T.faint, fontSize: 11, padding: "6px 0 10px", fontFamily: FONT_NUM } }, "seguiment-etf \xB7 v1.3")
+    h("div", { style: { textAlign: "center", color: T.faint, fontSize: 11, padding: "6px 0 10px", fontFamily: FONT_NUM } }, "seguiment-etf \xB7 v1.4")
   );
 }
 function SyncCard({ sync, setSync, data, flash, syncNow, writeLocal }) {
@@ -1691,7 +1848,7 @@ function SyncCard({ sync, setSync, data, flash, syncNow, writeLocal }) {
     h(
       "div",
       { onClick: () => setOpen(!open), style: { display: "flex", justifyContent: "space-between", alignItems: "center", cursor: "pointer" } },
-      h("div", null, h("div", { style: { fontSize: 13, fontWeight: 600 } }, "Sincronitzaci\xF3 amb el Worker"), h("div", { style: { fontSize: 11.5, color: sync.error ? T.loss : sync.enabled ? T.gain : T.faint, marginTop: 2 } }, status)),
+      h("div", null, h("div", { style: { fontFamily: FONT_DISPLAY, fontSize: 19, fontWeight: 600 } }, "Sincronitzaci\xF3 amb el Worker"), h("div", { style: { fontSize: 11.5, color: sync.error ? T.loss : sync.enabled ? T.gain : T.faint, marginTop: 2 } }, status)),
       h("span", { style: { color: T.faint, fontSize: 12 } }, open ? "▴" : "▾")
     ),
     open && h(

@@ -1,4 +1,4 @@
-const CACHE = "ff-etf-v13";
+const CACHE = "ff-etf-v14";
 const CORE = ["./", "./index.html", "./manifest.webmanifest"];
 const LIBS = [
   "https://unpkg.com/react@18.3.1/umd/react.production.min.js",
