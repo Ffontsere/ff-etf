@@ -77,19 +77,33 @@ const saveSync = (cfg) => {
   } catch {
   }
 };
-async function remotePut(cfg, data) {
+async function remotePut(cfg, data, base = null) {
+  const updated = (/* @__PURE__ */ new Date()).toISOString();
   const res = await fetch(cfg.url, {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${cfg.token}` },
-    body: JSON.stringify({ updated: (/* @__PURE__ */ new Date()).toISOString(), data })
+    body: JSON.stringify({ updated, base, data })
   });
-  if (!res.ok) throw new Error(`El Worker respon ${res.status}`);
-  return true;
+  if (!res.ok) {
+    const err = new Error(res.status === 409 ? "el Worker t\xE9 dades m\xE9s noves" : `el Worker respon ${res.status}`);
+    err.status = res.status;
+    throw err;
+  }
+  let body = {};
+  try {
+    body = await res.json();
+  } catch {
+  }
+  return { updated: body.updated || updated };
 }
 async function remoteGet(cfg) {
   var _a;
-  const res = await fetch(cfg.url, { headers: { Authorization: `Bearer ${cfg.token}` } });
-  if (!res.ok) throw new Error(`El Worker respon ${res.status}`);
+  const res = await fetch(cfg.url, { headers: { Authorization: `Bearer ${cfg.token}` }, cache: "no-store" });
+  if (!res.ok) {
+    const err = new Error(res.status === 404 ? "Al Worker no hi ha cap c\xF2pia encara" : `el Worker respon ${res.status}`);
+    err.status = res.status;
+    throw err;
+  }
   const body = await res.json();
   if (!((_a = body == null ? void 0 : body.data) == null ? void 0 : _a.etfs)) throw new Error("Al Worker no hi ha cap c\xF2pia encara");
   return body;
@@ -499,6 +513,155 @@ function summarize(data, rows) {
   return { c, invested, bonds, safe, car, emergency, total, cash: ob + tr, short, etfDate: last ? last.date : null };
 }
 const cashText = (n) => n == null ? "" : String(n).replace(".", ",");
+// v1.3 — seguretat de dades, sincronització amb control de versions i registre automàtic
+const AUTO_BACKUP_KEY = "ff-etf-autobackup";
+const listAutoBackups = () => {
+  try {
+    const l = JSON.parse(localStorage.getItem(AUTO_BACKUP_KEY) || "[]");
+    return Array.isArray(l) ? l : [];
+  } catch {
+    return [];
+  }
+};
+const autoBackup = (data, reason) => {
+  if (!data || !Array.isArray(data.etfs)) return;
+  let keep = [{ at: (/* @__PURE__ */ new Date()).toISOString(), reason, data }, ...listAutoBackups()].slice(0, 6);
+  while (keep.length) {
+    try {
+      localStorage.setItem(AUTO_BACKUP_KEY, JSON.stringify(keep));
+      return;
+    } catch {
+      keep = keep.slice(0, -1);
+    }
+  }
+};
+const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
+const validateData = (d) => {
+  if (!d || typeof d !== "object" || Array.isArray(d)) return "no \xE9s una c\xF2pia de l'app";
+  if (!Array.isArray(d.etfs)) return "falta la llista d'ETF";
+  if (!d.snapshots || typeof d.snapshots !== "object" || Array.isArray(d.snapshots)) return "falten els registres";
+  for (const e of d.etfs) if (!e || typeof e.id !== "string" || !e.ticker) return "hi ha un ETF sense identificador";
+  for (const [k, s] of Object.entries(d.snapshots)) {
+    if (!ISO_DAY.test(k)) return `data inv\xE0lida (${k})`;
+    if (!s || typeof s !== "object") return `registre buit el ${k}`;
+    for (const part of ["values", "flows"]) {
+      for (const v of Object.values(s[part] || {})) if (v !== null && v !== "" && !Number.isFinite(Number(v))) return `valor inv\xE0lid el ${k}`;
+    }
+  }
+  return null;
+};
+const describeData = (d) => {
+  const dates = Object.keys(d.snapshots || {}).sort();
+  return `${d.etfs.length} ETF \xB7 ${dates.length} registres${dates.length ? ` \xB7 l'\xFAltim del ${longDate(dates[dates.length - 1])}` : ""}`;
+};
+const nowISO = () => (/* @__PURE__ */ new Date()).toISOString();
+const TOMB_DAYS = 120;
+const mergeTomb = (a, b) => {
+  const lim = new Date(Date.now() - TOMB_DAYS * DAY).toISOString();
+  const out = {};
+  for (const src of [a || {}, b || {}]) for (const [k, v] of Object.entries(src)) if (v >= lim && (!out[k] || v > out[k])) out[k] = v;
+  return out;
+};
+const hasVal = (v) => v != null && v !== "";
+function mergeSnap(L, R) {
+  const ids = /* @__PURE__ */ new Set([...Object.keys(L.values || {}), ...Object.keys(R.values || {}), ...Object.keys(L.flows || {}), ...Object.keys(R.flows || {})]);
+  const lA = L.auto || {}, rA = R.auto || {};
+  const rNewer = (R.at || "") > (L.at || "");
+  const values = {}, flows = {}, auto = {};
+  for (const id of ids) {
+    const lv = (L.values || {})[id], rv = (R.values || {})[id];
+    let useR;
+    if (!hasVal(lv)) useR = hasVal(rv);
+    else if (!hasVal(rv)) useR = false;
+    else if (lA[id] && !rA[id]) useR = true;
+    else if (!lA[id] && rA[id]) useR = false;
+    else useR = rNewer;
+    const src = useR ? R : L, other = useR ? L : R;
+    if (hasVal((src.values || {})[id])) {
+      values[id] = src.values[id];
+      if ((src.auto || {})[id]) auto[id] = true;
+      if ((src.flows || {})[id]) flows[id] = src.flows[id];
+    } else {
+      const f = (src.flows || {})[id] || (other.flows || {})[id];
+      if (f) flows[id] = f;
+    }
+  }
+  const s = { values, flows, at: rNewer ? R.at : L.at || R.at };
+  if (Object.keys(auto).length) s.auto = auto;
+  const note = rNewer ? R.note || L.note : L.note || R.note;
+  if (note) s.note = note;
+  return s;
+}
+function mergeData(local, remote) {
+  const tomb = {
+    etfs: mergeTomb(local.tomb && local.tomb.etfs, remote.tomb && remote.tomb.etfs),
+    snaps: mergeTomb(local.tomb && local.tomb.snaps, remote.tomb && remote.tomb.snaps)
+  };
+  const rById = new Map(remote.etfs.map((e) => [e.id, e]));
+  const lIds = new Set(local.etfs.map((e) => e.id));
+  const etfs = [];
+  for (const e of local.etfs) {
+    if (tomb.etfs[e.id]) continue;
+    const r = rById.get(e.id);
+    etfs.push(r && (r.sharesAt || "") > (e.sharesAt || "") ? { ...e, shares: r.shares, sharesAt: r.sharesAt } : e);
+  }
+  for (const e of remote.etfs) if (!lIds.has(e.id) && !tomb.etfs[e.id]) etfs.push(e);
+  const snapshots = {};
+  const ls = local.snapshots || {}, rs = remote.snapshots || {};
+  for (const d of /* @__PURE__ */ new Set([...Object.keys(ls), ...Object.keys(rs)])) {
+    let s = !ls[d] ? rs[d] : !rs[d] ? ls[d] : mergeSnap(ls[d], rs[d]);
+    if (tomb.snaps[d] && (s.at || "") <= tomb.snaps[d]) continue;
+    if (Object.keys(tomb.etfs).length) {
+      const values = { ...s.values }, flows = { ...s.flows };
+      for (const id of Object.keys(tomb.etfs)) {
+        delete values[id];
+        delete flows[id];
+      }
+      if (!Object.keys(values).length && !Object.keys(flows).length) continue;
+      s = { ...s, values, flows };
+    }
+    snapshots[d] = s;
+  }
+  const lh = (local.cash && local.cash.history) || {}, rh = (remote.cash && remote.cash.history) || {};
+  const out = { ...remote, ...local, etfs, snapshots, tomb };
+  if (Object.keys(lh).length || Object.keys(rh).length) out.cash = { history: { ...rh, ...lh } };
+  return out;
+}
+const remoteNews = (prev, next) => {
+  const ps = (prev && prev.snapshots) || {};
+  const autoDates = Object.keys(next.snapshots).filter((d) => next.snapshots[d].auto && Object.keys(next.snapshots[d].auto).length && JSON.stringify(ps[d]) !== JSON.stringify(next.snapshots[d])).sort();
+  return autoDates.length ? `El bot ha afegit el registre del ${shortDate(autoDates[autoDates.length - 1])}` : "Dades actualitzades des del Worker";
+};
+const YAHOO_GUESS = { IWDA: "IWDA.AS", SEMI: "VVSM.DE", EIMI: "IS3N.DE", IUSN: "IUSN.DE" };
+const guessYahoo = (e) => YAHOO_GUESS[String(e.ticker || "").toUpperCase().trim()] || (/fidelity|msci\s*world/i.test(`${e.ticker} ${e.name}`) ? "IWDA.AS" : "");
+const yahooOf = (e) => (e.yahoo && String(e.yahoo).trim()) || guessYahoo(e);
+const parseQty = (s) => {
+  const t = String(s == null ? "" : s).trim().replace(/\s/g, "").replace(",", ".");
+  if (!t) return null;
+  const n = Number(t);
+  return Number.isFinite(n) ? n : null;
+};
+const qtyText = (n) => n == null ? "" : String(n).replace(".", ",");
+const autoPlanText = (e) => {
+  const sym = yahooOf(e);
+  if (!sym) return "sense s\xEDmbol de Yahoo: l'has d'escriure a m\xE0";
+  const base = Number(e.shares) > 0 ? `${qtyText(e.shares)} participacions \xD7 preu de ${sym}` : `estimaci\xF3 amb el preu de ${sym}`;
+  return base + (e.plan && Number(e.plan.amount) > 0 ? ` \xB7 pla de ${eur(Number(e.plan.amount), 0)} el dia ${e.plan.day}` : "");
+};
+function ConfirmBtn({ children, onConfirm, label = "Segur? Toca", style, kind = "danger", small = true, disabled }) {
+  const [armed, setArmed] = useState(false);
+  useEffect(() => {
+    if (!armed) return;
+    const t = setTimeout(() => setArmed(false), 4e3);
+    return () => clearTimeout(t);
+  }, [armed]);
+  return h(Btn, { small, kind: armed ? "danger" : kind, disabled, style: armed ? { ...style, background: T.loss, color: T.ink } : style, onClick: () => {
+    if (armed) {
+      setArmed(false);
+      onConfirm();
+    } else setArmed(true);
+  } }, armed ? label : children);
+}
 function TabResum({ data, rows, persist, flash }) {
   const s = summarize(data, rows);
   const form = () => ({ openbank: cashText(s.c.openbank), tr: cashText(s.c.tr), car: cashText(s.c.car), emergency: cashText(s.c.emergency) });
@@ -591,6 +754,23 @@ function App() {
   const [sync, setSyncState] = useState(loadSync);
   const [persistent, setPersistent] = useState(null);
   const syncRef = useRef(sync);
+  const dataRef = useRef(null);
+  const syncBusy = useRef(false);
+  const syncAgain = useRef(false);
+  const pushTimer = useRef(null);
+  const toastTimer = useRef(null);
+  useEffect(() => {
+    const onVis = () => {
+      if (document.visibilityState === "visible") syncNow();
+    };
+    const onOnline = () => syncNow();
+    document.addEventListener("visibilitychange", onVis);
+    window.addEventListener("online", onOnline);
+    return () => {
+      document.removeEventListener("visibilitychange", onVis);
+      window.removeEventListener("online", onOnline);
+    };
+  }, []);
   useEffect(() => {
     syncRef.current = sync;
   }, [sync]);
@@ -599,7 +779,11 @@ function App() {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
       const d = raw ? migrate(JSON.parse(raw)) : emptyData();
+      dataRef.current = d;
       setData(d);
+      const last = listAutoBackups()[0];
+      if (raw && (!last || Date.now() - Date.parse(last.at) > 7 * DAY)) autoBackup(d, "C\xF2pia setmanal");
+      setTimeout(() => syncNow(), 400);
       if (raw) {
         try {
           localStorage.setItem(STORAGE_KEY, JSON.stringify(d));
@@ -625,10 +809,13 @@ function App() {
     }
   }, []);
   const setSync = (cfg) => {
+    syncRef.current = cfg;
     setSyncState(cfg);
     saveSync(cfg);
   };
-  const persist = (next) => {
+  const patchSync = (p) => setSync({ ...syncRef.current, ...p });
+  const writeLocal = (next) => {
+    dataRef.current = next;
     setData(next);
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
@@ -636,14 +823,86 @@ function App() {
     } catch {
       setStorageOk(false);
     }
+  };
+  const flash = (msg, undo) => {
+    clearTimeout(toastTimer.current);
+    setToast({ msg, undo });
+    toastTimer.current = setTimeout(() => setToast(null), undo ? 6500 : 2400);
+  };
+  const scheduleSync = (ms = 1200) => {
+    clearTimeout(pushTimer.current);
+    pushTimer.current = setTimeout(() => syncNow(), ms);
+  };
+  async function syncNow() {
+    const first = syncRef.current;
+    if (!first.enabled || !first.url || !first.token || !dataRef.current) return false;
+    if (syncBusy.current) {
+      syncAgain.current = true;
+      return false;
+    }
+    syncBusy.current = true;
+    try {
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const c = syncRef.current;
+        let local = dataRef.current;
+        let remote = null;
+        try {
+          remote = await remoteGet(c);
+        } catch (e) {
+          if (e.status !== 404) throw e;
+        }
+        let base = c.base || null;
+        if (remote && remote.updated !== base) {
+          const bad = validateData(remote.data);
+          if (bad) throw new Error(`la c\xF2pia del Worker no \xE9s v\xE0lida (${bad})`);
+          const rData = migrate(remote.data);
+          if (!c.pending) {
+            if (JSON.stringify(rData) !== JSON.stringify(local)) {
+              autoBackup(local, "Abans d'agafar les dades del Worker");
+              writeLocal(rData);
+              flash(remoteNews(local, rData));
+            }
+            patchSync({ base: remote.updated, last: nowISO(), error: null });
+            return true;
+          }
+          autoBackup(local, "Abans de fusionar amb el Worker");
+          local = mergeData(local, rData);
+          writeLocal(local);
+          base = remote.updated;
+        } else if (!c.pending) {
+          patchSync({ last: nowISO(), error: null });
+          return true;
+        }
+        try {
+          const res = await remotePut(c, local, base);
+          const changed = dataRef.current !== local;
+          patchSync({ base: res.updated, pending: changed, last: nowISO(), error: null });
+          if (changed) syncAgain.current = true;
+          return true;
+        } catch (e) {
+          if (e.status === 409 && attempt < 2) continue;
+          throw e;
+        }
+      }
+      return false;
+    } catch (e) {
+      patchSync({ error: e.message || "error de xarxa" });
+      return false;
+    } finally {
+      syncBusy.current = false;
+      if (syncAgain.current) {
+        syncAgain.current = false;
+        scheduleSync(800);
+      }
+    }
+  }
+  const persist = (next) => {
+    writeLocal(next);
     const cfg = syncRef.current;
     if (cfg.enabled && cfg.url) {
-      remotePut(cfg, next).then(() => setSync({ ...syncRef.current, last: (/* @__PURE__ */ new Date()).toISOString(), error: null })).catch((e) => setSync({ ...syncRef.current, error: e.message }));
+      if (!cfg.pending) patchSync({ pending: true });
+      scheduleSync();
     }
-  };
-  const flash = (msg) => {
-    setToast(msg);
-    setTimeout(() => setToast(null), 2200);
   };
   const rows = useMemo(() => data ? buildTimeline(data) : [], [data]);
   const activeEtfs = useMemo(() => data ? data.etfs.filter((e) => !e.archived) : [], [data]);
@@ -678,7 +937,7 @@ function App() {
     backdropFilter: "blur(8px)",
     borderBottom: `1px solid ${T.line}`,
     padding: "14px 16px 12px"
-  } }, /* @__PURE__ */ React.createElement("div", { style: { display: "flex", alignItems: "baseline", justifyContent: "space-between" } }, /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("div", { style: { fontSize: 10.5, color: T.muted, letterSpacing: ".14em", textTransform: "uppercase" } }, tab === "resum" ? "Total estalviat" : "Valor de la cartera"), /* @__PURE__ */ React.createElement("div", { style: { fontFamily: FONT_NUM, fontSize: 30, fontWeight: 600, letterSpacing: "-.03em", marginTop: 2 } }, tab === "resum" ? eur(summarize(data, rows).total) : lastRow ? eur(lastRow.total) : "\u2014")), /* @__PURE__ */ React.createElement("div", { style: { textAlign: "right", display: tab === "resum" ? "none" : "block" } }, /* @__PURE__ */ React.createElement("div", { style: { fontSize: 10.5, color: T.muted, letterSpacing: ".08em", textTransform: "uppercase" } }, "Darrer dia"), /* @__PURE__ */ React.createElement("div", { style: { fontFamily: FONT_NUM, fontSize: 15, color: dayDelta == null ? T.faint : dayDelta >= 0 ? T.gain : T.loss, marginTop: 4 } }, dayDelta == null ? "\u2014" : `${eurSigned(dayDelta)}`), /* @__PURE__ */ React.createElement("div", { style: { fontFamily: FONT_NUM, fontSize: 11.5, color: T.faint } }, dayPct == null ? "" : pct(dayPct)))), lastRow && tab !== "resum" && /* @__PURE__ */ React.createElement("div", { style: { fontSize: 11, color: T.faint, marginTop: 6 } }, "\xDAltim registre: ", longDate(lastRow.date))), backup.stale && storageOk && /* @__PURE__ */ React.createElement("button", { onClick: () => setTab("ajustos"), style: {
+  } }, /* @__PURE__ */ React.createElement("div", { style: { display: "flex", alignItems: "baseline", justifyContent: "space-between" } }, /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("div", { style: { fontSize: 10.5, color: T.muted, letterSpacing: ".14em", textTransform: "uppercase" } }, tab === "resum" ? "Total estalviat" : "Valor de la cartera"), /* @__PURE__ */ React.createElement("div", { style: { fontFamily: FONT_NUM, fontSize: 30, fontWeight: 600, letterSpacing: "-.03em", marginTop: 2 } }, tab === "resum" ? eur(summarize(data, rows).total) : lastRow ? eur(lastRow.total) : "\u2014")), /* @__PURE__ */ React.createElement("div", { style: { textAlign: "right", display: tab === "resum" ? "none" : "block" } }, /* @__PURE__ */ React.createElement("div", { style: { fontSize: 10.5, color: T.muted, letterSpacing: ".08em", textTransform: "uppercase" } }, "Darrer dia"), /* @__PURE__ */ React.createElement("div", { style: { fontFamily: FONT_NUM, fontSize: 15, color: dayDelta == null ? T.faint : dayDelta >= 0 ? T.gain : T.loss, marginTop: 4 } }, dayDelta == null ? "\u2014" : `${eurSigned(dayDelta)}`), /* @__PURE__ */ React.createElement("div", { style: { fontFamily: FONT_NUM, fontSize: 11.5, color: T.faint } }, dayPct == null ? "" : pct(dayPct)))), lastRow && tab !== "resum" && /* @__PURE__ */ React.createElement("div", { style: { fontSize: 11, color: T.faint, marginTop: 6 } }, "\xDAltim registre: ", longDate(lastRow.date)), sync.enabled && (sync.pending || sync.error) && h("div", { onClick: () => setTab("ajustos"), style: { fontSize: 11, marginTop: 4, color: sync.error ? T.loss : T.amber, cursor: "pointer" } }, sync.error ? `Sense sincronitzar: ${sync.error}` : "Canvis pendents d'enviar al Worker")), backup.stale && storageOk && /* @__PURE__ */ React.createElement("button", { onClick: () => setTab("ajustos"), style: {
     width: "100%",
     textAlign: "left",
     cursor: "pointer",
@@ -690,7 +949,7 @@ function App() {
     padding: "10px 16px",
     border: "none",
     borderBottom: `1px solid ${T.amber}44`
-  } }, /* @__PURE__ */ React.createElement("b", { style: { color: T.amber } }, "C\xF2pia de seguretat pendent"), " \xB7 ", backup.days == null ? "encara no n'has fet cap" : `l'\xFAltima fa ${backup.days} dies`, ". Toca aqu\xED per copiar-les."), !storageOk && /* @__PURE__ */ React.createElement("div", { style: { background: `${T.loss}22`, color: T.loss, fontSize: 12.5, padding: "10px 16px", borderBottom: `1px solid ${T.loss}44` } }, "No he pogut desar les dades. Fes una c\xF2pia des d'Ajustos \u2192 C\xF2pia de seguretat abans de tancar."), /* @__PURE__ */ React.createElement("main", { style: { padding: "16px 16px 0", display: "flex", flexDirection: "column", gap: 14 } }, tab === "resum" && h(TabResum, { data, rows, persist, flash }), tab === "registre" && /* @__PURE__ */ React.createElement(TabRegistre, { data, rows, etfs: activeEtfs, persist, flash, goto: setTab }), tab === "cartera" && /* @__PURE__ */ React.createElement(TabCartera, { data, rows, etfs: activeEtfs }), tab === "comparar" && /* @__PURE__ */ React.createElement(TabComparar, { data, rows, etfs: activeEtfs, persist }), tab === "ajustos" && /* @__PURE__ */ React.createElement(TabAjustos, { data, rows, persist, flash, sync, setSync, persistent })), toast && /* @__PURE__ */ React.createElement("div", { style: {
+  } }, /* @__PURE__ */ React.createElement("b", { style: { color: T.amber } }, "C\xF2pia de seguretat pendent"), " \xB7 ", backup.days == null ? "encara no n'has fet cap" : `l'\xFAltima fa ${backup.days} dies`, ". Toca aqu\xED per copiar-les."), !storageOk && /* @__PURE__ */ React.createElement("div", { style: { background: `${T.loss}22`, color: T.loss, fontSize: 12.5, padding: "10px 16px", borderBottom: `1px solid ${T.loss}44` } }, "No he pogut desar les dades. Fes una c\xF2pia des d'Ajustos \u2192 C\xF2pia de seguretat abans de tancar."), /* @__PURE__ */ React.createElement("main", { style: { padding: "16px 16px 0", display: "flex", flexDirection: "column", gap: 14 } }, tab === "resum" && h(TabResum, { data, rows, persist, flash }), tab === "registre" && /* @__PURE__ */ React.createElement(TabRegistre, { data, rows, etfs: activeEtfs, persist, flash, goto: setTab }), tab === "cartera" && /* @__PURE__ */ React.createElement(TabCartera, { data, rows, etfs: activeEtfs }), tab === "comparar" && /* @__PURE__ */ React.createElement(TabComparar, { data, rows, etfs: activeEtfs, persist }), tab === "ajustos" && /* @__PURE__ */ React.createElement(TabAjustos, { data, rows, persist, flash, sync, setSync, persistent, syncNow, writeLocal })), toast && /* @__PURE__ */ React.createElement("div", { style: {
     position: "fixed",
     bottom: 96,
     left: "50%",
@@ -703,8 +962,16 @@ function App() {
     borderRadius: 999,
     fontSize: 13.5,
     boxShadow: "0 6px 22px rgba(21,34,51,.18)",
-    whiteSpace: "nowrap"
-  } }, toast), /* @__PURE__ */ React.createElement("nav", { style: {
+    whiteSpace: "nowrap",
+    display: "flex",
+    alignItems: "center",
+    gap: 14
+  } }, toast.msg, toast.undo && h("button", { onClick: () => {
+    const u = toast.undo;
+    setToast(null);
+    autoBackup(dataRef.current, "Abans de desfer");
+    persist(u);
+  }, style: { background: "none", border: "none", color: T.gain, fontWeight: 700, fontSize: 13.5, fontFamily: FONT_UI, cursor: "pointer", padding: 0 } }, "Desfer")), /* @__PURE__ */ React.createElement("nav", { style: {
     position: "fixed",
     bottom: 0,
     left: 0,
@@ -761,16 +1028,23 @@ function TabRegistre({ data, rows, etfs, persist, flash }) {
   const save = () => {
     const values = {}, fl = {};
     for (const e of etfs) {
-      const v = parseNum(vals[e.id]);
+      const v = parseMoney(vals[e.id]);
       if (v != null) values[e.id] = v;
-      const f = parseNum(flows[e.id]);
+      const f = parseMoney(flows[e.id]);
       if (f != null && f !== 0) fl[e.id] = f;
     }
     if (!Object.keys(values).length) {
       flash("Escriu com a m\xEDnim un valor");
       return;
     }
-    const next = { ...data, snapshots: { ...data.snapshots, [date]: { values, flows: fl } } };
+    const old = data.snapshots[date] || {};
+    const keepAuto = {};
+    for (const [id, on] of Object.entries(old.auto || {})) if (on && old.values && old.values[id] === values[id]) keepAuto[id] = true;
+    for (const [id, v] of Object.entries((old && old.values) || {})) if (!etfs.some((x) => x.id === id) && values[id] == null) values[id] = v;
+    const snap = { values, flows: fl, at: nowISO() };
+    if (Object.keys(keepAuto).length) snap.auto = keepAuto;
+    if (old.note) snap.note = old.note;
+    const next = { ...data, snapshots: { ...data.snapshots, [date]: snap } };
     persist(next);
     flash(`Registre de ${shortDate(date)} desat`);
   };
@@ -805,10 +1079,11 @@ function TabRegistre({ data, rows, etfs, persist, flash }) {
   )), /* @__PURE__ */ React.createElement("div", { style: { padding: 14, display: "flex", flexDirection: "column", gap: 16 } }, etfs.map((e, i) => {
     const color = e.color || SERIES_COLORS[i % SERIES_COLORS.length];
     const prev = lastKnown[e.id];
-    const cur = parseNum(vals[e.id]);
-    const f = parseNum(flows[e.id]) || 0;
+    const cur = parseMoney(vals[e.id]);
+    const f = parseMoney(flows[e.id]) || 0;
+    const byBot = !!(data.snapshots[date] && data.snapshots[date].auto && data.snapshots[date].auto[e.id]);
     const diff = cur != null && prev != null ? cur - prev - f : null;
-    return /* @__PURE__ */ React.createElement("div", { key: e.id }, /* @__PURE__ */ React.createElement("div", { style: { display: "flex", alignItems: "center", gap: 8, marginBottom: 7 } }, /* @__PURE__ */ React.createElement("span", { style: { width: 8, height: 8, borderRadius: 3, background: color } }), /* @__PURE__ */ React.createElement("span", { style: { fontWeight: 700, fontSize: 15, letterSpacing: ".01em" } }, e.ticker), /* @__PURE__ */ React.createElement("span", { style: { color: T.faint, fontSize: 12, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, e.name)), /* @__PURE__ */ React.createElement(
+    return /* @__PURE__ */ React.createElement("div", { key: e.id }, /* @__PURE__ */ React.createElement("div", { style: { display: "flex", alignItems: "center", gap: 8, marginBottom: 7 } }, /* @__PURE__ */ React.createElement("span", { style: { width: 8, height: 8, borderRadius: 3, background: color } }), /* @__PURE__ */ React.createElement("span", { style: { fontWeight: 700, fontSize: 15, letterSpacing: ".01em" } }, e.ticker), /* @__PURE__ */ React.createElement("span", { style: { color: T.faint, fontSize: 12, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, e.name), byBot && h("span", { style: { marginLeft: "auto", fontSize: 10.5, fontWeight: 600, color: T.gain, background: `${T.gain}18`, borderRadius: 6, padding: "2px 7px", flexShrink: 0 } }, "calculat pel bot")), /* @__PURE__ */ React.createElement(
       Field,
       {
         label: prev != null ? `Valor \xB7 ahir ${eur(prev)}` : "Valor d'avui",
@@ -866,8 +1141,8 @@ function AddEtfForm({ data, persist, flash, onDone }) {
     { t: "IUSN", n: "iShares MSCI World Small Cap" }
   ];
   const submit = () => {
-    const v = parseNum(value);
-    const inv = parseNum(invested);
+    const v = parseMoney(value);
+    const inv = parseMoney(invested);
     if (!ticker.trim() || v == null) {
       flash("Falten el ticker i el valor");
       return;
@@ -882,8 +1157,10 @@ function AddEtfForm({ data, persist, flash, onDone }) {
       snapshots: {
         ...data.snapshots,
         [date]: {
+          ...snap,
           values: { ...snap.values, [id]: v },
-          flows: { ...snap.flows, [id]: inv != null ? inv : v }
+          flows: { ...snap.flows, [id]: inv != null ? inv : v },
+          at: nowISO()
         }
       }
     };
@@ -1085,43 +1362,87 @@ function SimChart({ rows, sim, productName }) {
     return /* @__PURE__ */ React.createElement("div", { style: { background: T.surface, border: `1px solid ${T.line}`, borderRadius: 10, padding: "9px 11px", fontFamily: FONT_UI, fontSize: 12, boxShadow: "0 4px 16px rgba(21,34,51,.12)" } }, /* @__PURE__ */ React.createElement("div", { style: { color: T.muted, marginBottom: 5 } }, longDate(label)), /* @__PURE__ */ React.createElement(Row, { k: "ETF", v: eur(d.etf), c: T.text }), /* @__PURE__ */ React.createElement(Row, { k: productName, v: eur(d.fix), c: T.amber }), /* @__PURE__ */ React.createElement(Row, { k: "Difer\xE8ncia", v: eurSigned(d.etf - d.fix), c: d.etf - d.fix >= 0 ? T.gain : T.loss }));
   } }), /* @__PURE__ */ React.createElement(Line, { dataKey: "fix", stroke: T.amber, strokeWidth: 1.8, strokeDasharray: "5 3", dot: false, isAnimationActive: false }), /* @__PURE__ */ React.createElement(Line, { dataKey: "etf", stroke: T.text, strokeWidth: 2.3, dot: false, isAnimationActive: false })));
 }
-function TabAjustos({ data, rows, persist, flash, sync, setSync, persistent }) {
+function EtfConfig({ e, data, persist, flash, onDone }) {
+  const [shares, setShares] = useState(qtyText(e.shares));
+  const [yahoo, setYahoo] = useState(e.yahoo || "");
+  const [amount, setAmount] = useState(e.plan ? cashText(e.plan.amount) : "");
+  const [day, setDay] = useState(e.plan ? String(e.plan.day) : "2");
+  const save = () => {
+    const sh = parseQty(shares);
+    const am = parseMoney(amount);
+    const dd = parseInt(day, 10);
+    if (shares.trim() && (sh == null || sh < 0)) return flash("Participacions no v\xE0lides");
+    if (amount.trim() && (am == null || am < 0 || !(dd >= 1 && dd <= 28))) return flash("Pla: import i dia (1-28)");
+    const next = { ...e, yahoo: yahoo.trim().toUpperCase() || void 0, plan: am ? { amount: am, day: dd } : void 0 };
+    if ((sh || null) !== (Number(e.shares) || null)) {
+      next.shares = sh || void 0;
+      next.sharesAt = nowISO();
+    }
+    persist({ ...data, etfs: data.etfs.map((x) => x.id === e.id ? next : x) });
+    flash(`${e.ticker} desat`);
+    onDone();
+  };
+  return h(
+    "div",
+    { style: { display: "flex", flexDirection: "column", gap: 10, padding: "10px 0 14px" } },
+    h(Field, { label: "Participacions que tens (a Trade Republic)", value: shares, onChange: setShares, placeholder: "buit = el bot ho estima" }),
+    h(Field, { label: "S\xEDmbol de Yahoo", value: yahoo, onChange: setYahoo, placeholder: guessYahoo(e) || "p. ex. IWDA.AS", mono: false }),
+    h(
+      "div",
+      { style: { display: "flex", gap: 8 } },
+      h("div", { style: { flex: 2 } }, h(Field, { label: "Pla mensual", value: amount, onChange: setAmount, placeholder: "0", suffix: "€" })),
+      h("div", { style: { flex: 1 } }, h(Field, { label: "Dia", value: day, onChange: setDay, placeholder: "2" }))
+    ),
+    h("div", { style: { fontSize: 11.5, color: T.faint, lineHeight: 1.5 } }, "Amb participacions, el bot calcula participacions \xD7 preu de tancament. Sense, ho estima amb la variaci\xF3 del preu des de l'\xFAltim valor que hagis escrit. El dia del pla hi suma l'aportaci\xF3. Per al fons Fidelity, deixa les participacions buides i posa IWDA.AS (mateix \xEDndex)."),
+    h("div", { style: { display: "flex", gap: 10 } }, h(Btn, { onClick: save, style: { flex: 1 } }, "Desar"), h(Btn, { kind: "ghost", onClick: onDone }, "Tancar"))
+  );
+}
+function TabAjustos({ data, rows, persist, flash, sync, setSync, persistent, syncNow, writeLocal }) {
   const [importing, setImporting] = useState(false);
   const [raw, setRaw] = useState("");
-  const [confirmWipe, setConfirmWipe] = useState(false);
   const [showRaw, setShowRaw] = useState(false);
+  const [editing, setEditing] = useState(null);
+  const [backups, setBackups] = useState(listAutoBackups);
   const rawRef = useRef(null);
+  const fileRef = useRef(null);
+  const title = (t, extra) => h("div", { style: { fontSize: 13, fontWeight: 600, marginBottom: 10, ...extra } }, t);
+  const note = (t, color) => h("div", { style: { fontSize: 12, color: color || T.faint, marginTop: 10, lineHeight: 1.5 } }, t);
+  const stamp = () => nowISO();
   const toggleArchive = (id) => {
     persist({ ...data, etfs: data.etfs.map((e) => e.id === id ? { ...e, archived: !e.archived } : e) });
   };
-  const deleteEtf = (id) => {
+  const deleteEtf = (e) => {
+    autoBackup(data, `Abans d'esborrar ${e.ticker}`);
     const snaps = {};
     for (const [d, s] of Object.entries(data.snapshots)) {
-      const values = { ...s.values }, flows = { ...s.flows };
-      delete values[id];
-      delete flows[id];
-      if (Object.keys(values).length || Object.keys(flows).length) snaps[d] = { values, flows };
+      const values = { ...s.values }, flows = { ...s.flows }, auto = { ...s.auto || {} };
+      delete values[e.id];
+      delete flows[e.id];
+      delete auto[e.id];
+      if (Object.keys(values).length || Object.keys(flows).length) snaps[d] = { ...s, values, flows, auto };
     }
-    persist({ ...data, etfs: data.etfs.filter((e) => e.id !== id), snapshots: snaps });
-    flash("ETF esborrat amb tot el seu historial");
+    const tomb = { ...data.tomb || {}, etfs: { ...(data.tomb || {}).etfs || {}, [e.id]: stamp() } };
+    persist({ ...data, etfs: data.etfs.filter((x) => x.id !== e.id), snapshots: snaps, tomb });
+    flash(`${e.ticker} esborrat`, data);
   };
   const deleteSnapshot = (date) => {
+    autoBackup(data, `Abans d'esborrar el registre del ${shortDate(date)}`);
     const s = { ...data.snapshots };
     delete s[date];
-    persist({ ...data, snapshots: s });
-    flash(`Registre de ${shortDate(date)} esborrat`);
+    const tomb = { ...data.tomb || {}, snaps: { ...(data.tomb || {}).snaps || {}, [date]: stamp() } };
+    persist({ ...data, snapshots: s, tomb });
+    flash(`Registre del ${shortDate(date)} esborrat`, data);
   };
-  const payload = useMemo(() => JSON.stringify({ ...data, lastBackup: void 0 }), [data]);
-  const markCopied = () => {
+  const payload = useMemo(() => JSON.stringify({ ...data, lastBackup: void 0 }, null, 1), [data]);
+  const markSaved = (msg) => {
     persist({ ...data, lastBackup: todayISO() });
-    flash("Dades copiades \xB7 enganxa-les ara");
+    flash(msg);
   };
   const copyBackup = async () => {
-    var _a;
     try {
-      if ((_a = navigator.clipboard) == null ? void 0 : _a.writeText) {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
         await navigator.clipboard.writeText(payload);
-        markCopied();
+        markSaved("Dades copiades \xB7 enganxa-les ara");
         return;
       }
       throw new Error("sense clipboard");
@@ -1137,133 +1458,263 @@ function TabAjustos({ data, rows, persist, flash, sync, setSync, persistent }) {
       flash("Selecciona el text i copia'l a m\xE0");
     }
   };
-  const doImport = () => {
+  const downloadBackup = async () => {
+    const name = `ff-etf-${todayISO()}.json`;
+    const blob = new Blob([payload], { type: "application/json" });
+    try {
+      const file = new File([blob], name, { type: "application/json" });
+      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+        await navigator.share({ files: [file], title: name });
+        markSaved("C\xF2pia desada");
+        return;
+      }
+    } catch (err) {
+      if (err && err.name === "AbortError") return;
+    }
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => {
+      URL.revokeObjectURL(a.href);
+      a.remove();
+    }, 1e3);
+    markSaved("Fitxer descarregat");
+  };
+  const preview = useMemo(() => {
+    if (!raw.trim()) return null;
     try {
       const parsed = JSON.parse(raw);
-      if (!parsed.etfs || !parsed.snapshots) throw new Error();
-      persist(migrate({ products: data.products, ...parsed }));
-      setImporting(false);
-      setRaw("");
-      flash("Dades restaurades");
+      const bad = validateData(parsed);
+      return bad ? { error: bad } : { parsed, text: describeData(parsed) };
     } catch {
-      flash("Aquest text no \xE9s una c\xF2pia v\xE0lida");
+      return { error: "no \xE9s text de c\xF2pia (JSON)" };
     }
+  }, [raw]);
+  const readFile = (ev) => {
+    const f = ev.target.files && ev.target.files[0];
+    if (!f) return;
+    const r = new FileReader();
+    r.onload = () => setRaw(String(r.result || ""));
+    r.readAsText(f);
+    ev.target.value = "";
+  };
+  const doImport = () => {
+    if (!preview || !preview.parsed) return;
+    autoBackup(data, "Abans de restaurar una c\xF2pia");
+    persist(migrate({ products: data.products, cash: data.cash, ...preview.parsed }));
+    setImporting(false);
+    setRaw("");
+    setBackups(listAutoBackups());
+    flash("Dades restaurades", data);
+  };
+  const recover = (b) => {
+    autoBackup(data, "Abans de recuperar una c\xF2pia autom\xE0tica");
+    persist(migrate(b.data));
+    setBackups(listAutoBackups());
+    flash("C\xF2pia recuperada", data);
+  };
+  const wipe = () => {
+    autoBackup(data, "Abans d'esborrar-ho tot");
+    if (sync.enabled) setSync({ ...sync, enabled: false, pending: false });
+    persist({ ...emptyData(), cash: data.cash });
+    setBackups(listAutoBackups());
+    flash("ETF i registres esborrats", data);
   };
   const backupAge = backupStatus(data);
   const snapDates = Object.keys(data.snapshots).sort().reverse();
-  return /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(Card, null, /* @__PURE__ */ React.createElement("div", { style: { fontSize: 13, fontWeight: 600, marginBottom: 10 } }, "Els teus ETF"), !data.etfs.length && /* @__PURE__ */ React.createElement("div", { style: { color: T.faint, fontSize: 13 } }, "Cap encara. Afegeix-ne des de Registre."), data.etfs.map((e, i) => /* @__PURE__ */ React.createElement("div", { key: e.id, style: { display: "flex", alignItems: "center", gap: 10, padding: "10px 0", borderBottom: `1px solid ${T.line}55` } }, /* @__PURE__ */ React.createElement("span", { style: { width: 8, height: 8, borderRadius: 3, background: e.color || SERIES_COLORS[i % SERIES_COLORS.length], flexShrink: 0 } }), /* @__PURE__ */ React.createElement("div", { style: { flex: 1, minWidth: 0 } }, /* @__PURE__ */ React.createElement("div", { style: { fontSize: 14, fontWeight: 600, opacity: e.archived ? 0.45 : 1 } }, e.ticker, " ", e.archived && /* @__PURE__ */ React.createElement("span", { style: { fontSize: 11, color: T.faint, fontWeight: 400 } }, "\xB7 venut")), /* @__PURE__ */ React.createElement("div", { style: { fontSize: 11.5, color: T.faint, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, e.name)), /* @__PURE__ */ React.createElement(Btn, { small: true, kind: "ghost", onClick: () => toggleArchive(e.id) }, e.archived ? "Reactivar" : "Marcar venut"), /* @__PURE__ */ React.createElement(Btn, { small: true, kind: "danger", onClick: () => deleteEtf(e.id) }, "Esborrar"))), /* @__PURE__ */ React.createElement("div", { style: { fontSize: 12, color: T.faint, marginTop: 10, lineHeight: 1.5 } }, "Si vens una posici\xF3, marca-la com a venuda: desapareix del registre diari per\xF2 l'historial i el guany es conserven. Esborrar-la elimina tamb\xE9 tots els seus valors.")), /* @__PURE__ */ React.createElement(Card, null, /* @__PURE__ */ React.createElement("div", { style: { fontSize: 13, fontWeight: 600, marginBottom: 10 } }, "Historial de registres (", snapDates.length, ")"), /* @__PURE__ */ React.createElement("div", { style: { maxHeight: 260, overflowY: "auto" } }, snapDates.map((d) => {
-    const row = rows.find((r) => r.date === d);
-    return /* @__PURE__ */ React.createElement("div", { key: d, style: { display: "flex", alignItems: "center", justifyContent: "space-between", padding: "9px 0", borderBottom: `1px solid ${T.line}55` } }, /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("div", { style: { fontFamily: FONT_NUM, fontSize: 13 } }, longDate(d)), /* @__PURE__ */ React.createElement("div", { style: { fontSize: 11.5, color: T.faint, fontFamily: FONT_NUM } }, eur(row == null ? void 0 : row.total), (row == null ? void 0 : row.flow) ? ` \xB7 moviment ${eurSigned(row.flow, 0)}` : "")), /* @__PURE__ */ React.createElement(Btn, { small: true, kind: "danger", onClick: () => deleteSnapshot(d) }, "Esborrar"));
-  }), !snapDates.length && /* @__PURE__ */ React.createElement("div", { style: { color: T.faint, fontSize: 13 } }, "Encara no hi ha registres.")), /* @__PURE__ */ React.createElement("div", { style: { fontSize: 12, color: T.faint, marginTop: 10 } }, "Per corregir un dia, torna a Registre, tria la data i desa-hi els valors bons.")), /* @__PURE__ */ React.createElement(Card, { style: backupAge.stale ? { borderColor: `${T.amber}88` } : void 0 }, /* @__PURE__ */ React.createElement("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "baseline", marginBottom: 4 } }, /* @__PURE__ */ React.createElement("div", { style: { fontSize: 13, fontWeight: 600 } }, "C\xF2pia de seguretat"), /* @__PURE__ */ React.createElement("div", { style: { fontSize: 11.5, fontFamily: FONT_NUM, color: backupAge.stale ? T.amber : T.faint } }, backupAge.label)), /* @__PURE__ */ React.createElement("div", { style: { fontSize: 12.5, color: T.faint, marginBottom: 12, lineHeight: 1.5 } }, "Les dades viuen en aquest tel\xE8fon. Copia-les cada dues setmanes i enganxa-les on vulguis (Notes, Drive, el teu xat de Telegram): amb aquest text ho recuperes tot."), persistent === true && /* @__PURE__ */ React.createElement("div", { style: { fontSize: 11.5, color: T.gain, marginBottom: 10 } }, "Chrome ha blindat l'emmagatzematge d'aquesta app: no s'esborra ni amb el tel\xE8fon ple."), /* @__PURE__ */ React.createElement("div", { style: { display: "flex", gap: 10 } }, /* @__PURE__ */ React.createElement(Btn, { kind: backupAge.stale ? "primary" : "flat", onClick: copyBackup, style: { flex: 1 } }, "Copiar les dades"), /* @__PURE__ */ React.createElement(Btn, { kind: "ghost", onClick: () => setImporting(!importing), style: { flex: 1 } }, "Restaurar")), showRaw && /* @__PURE__ */ React.createElement("div", { style: { marginTop: 12 } }, /* @__PURE__ */ React.createElement("div", { style: { fontSize: 11.5, color: T.amber, marginBottom: 6 } }, "Selecciona tot el text i copia'l. Despr\xE9s toca \xABJa les he copiat\xBB."), /* @__PURE__ */ React.createElement(
-    "textarea",
-    {
-      ref: rawRef,
-      readOnly: true,
-      value: payload,
-      style: {
-        width: "100%",
-        boxSizing: "border-box",
-        height: 110,
-        background: T.ink,
-        border: `1px solid ${T.line}`,
-        borderRadius: 10,
-        color: T.text,
-        padding: 12,
-        fontFamily: FONT_NUM,
-        fontSize: 11,
-        outline: "none",
-        resize: "vertical"
-      }
-    }
-  ), /* @__PURE__ */ React.createElement("div", { style: { display: "flex", gap: 10, marginTop: 8 } }, /* @__PURE__ */ React.createElement(Btn, { onClick: () => {
-    markCopied();
-    setShowRaw(false);
-  }, style: { flex: 1 } }, "Ja les he copiat"), /* @__PURE__ */ React.createElement(Btn, { kind: "ghost", onClick: () => setShowRaw(false) }, "Tancar"))), importing && /* @__PURE__ */ React.createElement("div", { style: { marginTop: 12 } }, /* @__PURE__ */ React.createElement(
-    "textarea",
-    {
-      value: raw,
-      onChange: (e) => setRaw(e.target.value),
-      placeholder: "Enganxa aqu\xED el contingut del fitxer de c\xF2pia",
-      style: {
-        width: "100%",
-        boxSizing: "border-box",
-        height: 110,
-        background: T.ink,
-        border: `1px solid ${T.line}`,
-        borderRadius: 10,
-        color: T.text,
-        padding: 12,
-        fontFamily: FONT_NUM,
-        fontSize: 12,
-        outline: "none",
-        resize: "vertical"
-      }
-    }
-  ), /* @__PURE__ */ React.createElement(Btn, { onClick: doImport, style: { width: "100%", marginTop: 8 } }, "Restaurar aquestes dades"))), /* @__PURE__ */ React.createElement(SyncCard, { sync, setSync, data, persist, flash }), /* @__PURE__ */ React.createElement(Card, { style: { borderColor: `${T.loss}44` } }, /* @__PURE__ */ React.createElement("div", { style: { fontSize: 13, fontWeight: 600, marginBottom: 8, color: T.loss } }, "Comen\xE7ar de zero"), confirmWipe ? /* @__PURE__ */ React.createElement("div", { style: { display: "flex", gap: 10 } }, /* @__PURE__ */ React.createElement(Btn, { kind: "danger", onClick: () => {
-    persist(emptyData());
-    setConfirmWipe(false);
-    flash("Tot esborrat");
-  }, style: { flex: 1 } }, "S\xED, esborra-ho tot"), /* @__PURE__ */ React.createElement(Btn, { kind: "ghost", onClick: () => setConfirmWipe(false) }, "Cancel\xB7lar")) : /* @__PURE__ */ React.createElement(Btn, { kind: "danger", onClick: () => setConfirmWipe(true), style: { width: "100%" } }, "Esborrar tots els ETF i registres")), /* @__PURE__ */ React.createElement("div", { style: { textAlign: "center", color: T.faint, fontSize: 11, padding: "6px 0 10px", fontFamily: FONT_NUM } }, "seguiment-etf · v1.2.1"));
+  const area = (props) => h("textarea", { ...props, style: { width: "100%", boxSizing: "border-box", height: 110, background: T.ink, border: `1px solid ${T.line}`, borderRadius: 10, color: T.text, padding: 12, fontFamily: FONT_NUM, fontSize: 11.5, outline: "none", resize: "vertical" } });
+  const active = data.etfs.filter((e) => !e.archived);
+  return h(
+    React.Fragment,
+    null,
+    h(
+      Card,
+      null,
+      title("Els teus ETF"),
+      !data.etfs.length && h("div", { style: { color: T.faint, fontSize: 13 } }, "Cap encara. Afegeix-ne des de Registre."),
+      data.etfs.map((e, i) => h(
+        "div",
+        { key: e.id, style: { borderBottom: `1px solid ${T.line}55` } },
+        h(
+          "div",
+          { style: { display: "flex", alignItems: "center", gap: 8, padding: "10px 0" } },
+          h("span", { style: { width: 8, height: 8, borderRadius: 3, background: e.color || SERIES_COLORS[i % SERIES_COLORS.length], flexShrink: 0 } }),
+          h(
+            "div",
+            { style: { flex: 1, minWidth: 0 }, onClick: () => setEditing(editing === e.id ? null : e.id) },
+            h("div", { style: { fontSize: 14, fontWeight: 600, opacity: e.archived ? 0.45 : 1 } }, e.ticker, " ", e.archived && h("span", { style: { fontSize: 11, color: T.faint, fontWeight: 400 } }, "\xB7 venut")),
+            h("div", { style: { fontSize: 11.5, color: T.faint, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, e.archived ? e.name : autoPlanText(e))
+          ),
+          !e.archived && h(Btn, { small: true, kind: "flat", onClick: () => setEditing(editing === e.id ? null : e.id) }, "Configurar"),
+          h(Btn, { small: true, kind: "ghost", onClick: () => toggleArchive(e.id) }, e.archived ? "Reactivar" : "Venut"),
+          h(ConfirmBtn, { onConfirm: () => deleteEtf(e), label: "Segur?" }, "Esborrar")
+        ),
+        editing === e.id && h(EtfConfig, { e, data, persist, flash, onDone: () => setEditing(null) })
+      )),
+      note("Si vens una posici\xF3, marca-la com a venuda: l'historial i el guany es conserven. Esborrar-la elimina tamb\xE9 tots els seus valors (es pot desfer just despr\xE9s).")
+    ),
+    h(
+      Card,
+      { style: data.autoRecord ? { borderColor: `${T.gain}66` } : void 0 },
+      h(
+        "div",
+        { style: { display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10 } },
+        h("div", null, h("div", { style: { fontSize: 13, fontWeight: 600 } }, "Registre autom\xE0tic del bot"), h("div", { style: { fontSize: 11.5, color: data.autoRecord ? T.gain : T.faint, marginTop: 2 } }, data.autoRecord ? "Activat \xB7 cada dia de mercat a les 17:45" : "Desactivat")),
+        h(Btn, { small: true, kind: data.autoRecord ? "ghost" : "primary", onClick: () => {
+          persist({ ...data, autoRecord: !data.autoRecord });
+          flash(data.autoRecord ? "Registre autom\xE0tic desactivat" : "Registre autom\xE0tic activat");
+        } }, data.autoRecord ? "Desactivar" : "Activar")
+      ),
+      note("El bot escriu el valor de cada ETF amb el preu de tancament europeu. Mai toca un valor que ja hagis escrit, i el que escrius tu sempre mana. A l'app el veur\xE0s marcat com a \xABbot\xBB."),
+      data.autoRecord && h("div", { style: { marginTop: 8 } }, active.map((e) => h("div", { key: e.id, style: { fontSize: 12, padding: "3px 0", color: yahooOf(e) ? T.muted : T.amber } }, h("b", null, e.ticker), ": ", autoPlanText(e)))),
+      !sync.enabled && note("Cal tenir activada la sincronitzaci\xF3 amb el Worker (m\xE9s avall).", T.amber)
+    ),
+    h(
+      Card,
+      null,
+      title(`Historial de registres (${snapDates.length})`),
+      h("div", { style: { maxHeight: 260, overflowY: "auto" } }, snapDates.map((d) => {
+        const row = rows.find((r) => r.date === d);
+        const auto = data.snapshots[d].auto && Object.keys(data.snapshots[d].auto).length;
+        return h(
+          "div",
+          { key: d, style: { display: "flex", alignItems: "center", justifyContent: "space-between", padding: "9px 0", borderBottom: `1px solid ${T.line}55` } },
+          h(
+            "div",
+            null,
+            h("div", { style: { fontFamily: FONT_NUM, fontSize: 13 } }, longDate(d), auto ? h("span", { style: { fontFamily: FONT_UI, fontSize: 10.5, color: T.gain, marginLeft: 6 } }, "bot") : null),
+            h("div", { style: { fontSize: 11.5, color: T.faint, fontFamily: FONT_NUM } }, eur(row == null ? void 0 : row.total), (row == null ? void 0 : row.flow) ? ` \xB7 moviment ${eurSigned(row.flow, 0)}` : "")
+          ),
+          h(ConfirmBtn, { onConfirm: () => deleteSnapshot(d), label: "Segur?" }, "Esborrar")
+        );
+      }), !snapDates.length && h("div", { style: { color: T.faint, fontSize: 13 } }, "Encara no hi ha registres.")),
+      note("Per corregir un dia, torna a Registre, tria la data i desa-hi els valors bons.")
+    ),
+    h(
+      Card,
+      { style: backupAge.stale ? { borderColor: `${T.amber}88` } : void 0 },
+      h(
+        "div",
+        { style: { display: "flex", justifyContent: "space-between", alignItems: "baseline", marginBottom: 4 } },
+        h("div", { style: { fontSize: 13, fontWeight: 600 } }, "C\xF2pia de seguretat"),
+        h("div", { style: { fontSize: 11.5, fontFamily: FONT_NUM, color: backupAge.stale ? T.amber : T.faint } }, backupAge.label)
+      ),
+      h("div", { style: { fontSize: 12.5, color: T.faint, marginBottom: 12, lineHeight: 1.5 } }, "Desa un fitxer cada dues setmanes (Drive, el correu o el teu xat de Telegram): amb ell ho recuperes tot."),
+      persistent === true && h("div", { style: { fontSize: 11.5, color: T.gain, marginBottom: 10 } }, "Chrome ha blindat l'emmagatzematge d'aquesta app: no s'esborra ni amb el tel\xE8fon ple."),
+      h(
+        "div",
+        { style: { display: "flex", gap: 8, flexWrap: "wrap" } },
+        h(Btn, { kind: backupAge.stale ? "primary" : "flat", onClick: downloadBackup, style: { flex: "1 1 45%" } }, "Desar fitxer"),
+        h(Btn, { kind: "flat", onClick: copyBackup, style: { flex: "1 1 45%" } }, "Copiar el text"),
+        h(Btn, { kind: "ghost", onClick: () => setImporting(!importing), style: { flex: "1 1 100%" } }, "Restaurar una c\xF2pia")
+      ),
+      showRaw && h(
+        "div",
+        { style: { marginTop: 12 } },
+        h("div", { style: { fontSize: 11.5, color: T.amber, marginBottom: 6 } }, "Selecciona tot el text i copia'l. Despr\xE9s toca \xABJa les he copiat\xBB."),
+        area({ ref: rawRef, readOnly: true, value: payload }),
+        h("div", { style: { display: "flex", gap: 10, marginTop: 8 } }, h(Btn, { onClick: () => {
+          markSaved("C\xF2pia feta");
+          setShowRaw(false);
+        }, style: { flex: 1 } }, "Ja les he copiat"), h(Btn, { kind: "ghost", onClick: () => setShowRaw(false) }, "Tancar"))
+      ),
+      importing && h(
+        "div",
+        { style: { marginTop: 12 } },
+        h("input", { ref: fileRef, type: "file", accept: "application/json,.json,.txt", onChange: readFile, style: { display: "none" } }),
+        h(Btn, { kind: "flat", onClick: () => fileRef.current && fileRef.current.click(), style: { width: "100%", marginBottom: 8 } }, "Triar un fitxer"),
+        area({ value: raw, onChange: (ev) => setRaw(ev.target.value), placeholder: "…o enganxa aqu\xED el text de la c\xF2pia" }),
+        preview && h("div", { style: { fontSize: 12.5, marginTop: 8, color: preview.error ? T.loss : T.text } }, preview.error ? `No es pot restaurar: ${preview.error}.` : `Restaurar\xE0s: ${preview.text}. Substitueix el que tens ara (abans en far\xE9 una c\xF2pia autom\xE0tica).`),
+        h(ConfirmBtn, { kind: "primary", small: false, disabled: !preview || !preview.parsed, onConfirm: doImport, label: "Segur? Toca per restaurar", style: { width: "100%", marginTop: 8 } }, "Restaurar aquestes dades")
+      )
+    ),
+    h(
+      Card,
+      null,
+      title("C\xF2pies autom\xE0tiques"),
+      h("div", { style: { fontSize: 12.5, color: T.faint, lineHeight: 1.5, marginBottom: 6 } }, "L'app en fa una abans d'esborrar, restaurar o agafar dades del Worker, i una cada setmana. En guarda les 6 \xFAltimes en aquest tel\xE8fon."),
+      !backups.length && h("div", { style: { color: T.faint, fontSize: 13 } }, "Encara no n'hi ha cap."),
+      backups.map((b, i) => h(
+        "div",
+        { key: b.at + i, style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, padding: "9px 0", borderBottom: `1px solid ${T.line}55` } },
+        h("div", { style: { minWidth: 0 } }, h("div", { style: { fontSize: 13 } }, b.reason), h("div", { style: { fontSize: 11.5, color: T.faint, fontFamily: FONT_NUM } }, `${new Date(b.at).toLocaleString("ca-ES", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })} \xB7 ${describeData(b.data)}`)),
+        h(ConfirmBtn, { kind: "ghost", onConfirm: () => recover(b), label: "Segur?" }, "Recuperar")
+      ))
+    ),
+    h(SyncCard, { sync, setSync, data, flash, syncNow, writeLocal }),
+    h(
+      Card,
+      { style: { borderColor: `${T.loss}44` } },
+      title("Comen\xE7ar de zero", { color: T.loss }),
+      h(ConfirmBtn, { small: false, onConfirm: wipe, label: "Segur? Toca per esborrar-ho tot", style: { width: "100%" } }, "Esborrar tots els ETF i registres"),
+      note("Abans fa una c\xF2pia autom\xE0tica i atura la sincronitzaci\xF3, perqu\xE8 no s'esborri tamb\xE9 al Worker. El cash del Resum es conserva.")
+    ),
+    h("div", { style: { textAlign: "center", color: T.faint, fontSize: 11, padding: "6px 0 10px", fontFamily: FONT_NUM } }, "seguiment-etf \xB7 v1.3")
+  );
 }
-function SyncCard({ sync, setSync, data, persist, flash }) {
+function SyncCard({ sync, setSync, data, flash, syncNow, writeLocal }) {
   const [url, setUrl] = useState(sync.url);
   const [token, setToken] = useState(sync.token);
   const [busy, setBusy] = useState(null);
-  const [open, setOpen] = useState(!!sync.url);
+  const [open, setOpen] = useState(!sync.url);
   const cfg = { ...sync, url: url.trim(), token: token.trim() };
   const ready = !!cfg.url && !!cfg.token;
-  const save = (extra = {}) => setSync({ ...cfg, ...extra });
-  const test = async () => {
+  const activate = async () => {
     setBusy("test");
-    try {
-      await remotePut(cfg, data);
-      save({ last: (/* @__PURE__ */ new Date()).toISOString(), error: null, enabled: true });
-      flash("Connectat \xB7 c\xF2pia pujada al Worker");
-    } catch (e) {
-      save({ error: e.message });
-      flash("No s'ha pogut connectar");
-    }
+    setSync({ ...cfg, enabled: true, pending: true, error: null });
+    const ok = await syncNow();
+    flash(ok ? "Sincronitzaci\xF3 activada" : "No s'ha pogut connectar");
     setBusy(null);
   };
   const pull = async () => {
     setBusy("pull");
     try {
       const body = await remoteGet(cfg);
-      persist(migrate(body.data));
-      save({ last: (/* @__PURE__ */ new Date()).toISOString(), error: null });
-      flash("Dades baixades del Worker");
+      const bad = validateData(body.data);
+      if (bad) throw new Error(`la c\xF2pia del Worker no \xE9s v\xE0lida (${bad})`);
+      autoBackup(data, "Abans de substituir-ho pel Worker");
+      writeLocal(migrate(body.data));
+      setSync({ ...cfg, base: body.updated, pending: false, last: nowISO(), error: null });
+      flash("Dades baixades del Worker", data);
     } catch (e) {
-      save({ error: e.message });
+      setSync({ ...cfg, error: e.message });
       flash("No s'ha pogut baixar");
     }
     setBusy(null);
   };
-  return /* @__PURE__ */ React.createElement(Card, null, /* @__PURE__ */ React.createElement("div", { onClick: () => setOpen(!open), style: { display: "flex", justifyContent: "space-between", alignItems: "center", cursor: "pointer" } }, /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("div", { style: { fontSize: 13, fontWeight: 600 } }, "Sincronitzaci\xF3 amb el Worker"), /* @__PURE__ */ React.createElement("div", { style: { fontSize: 11.5, color: sync.enabled ? T.gain : T.faint, marginTop: 2 } }, sync.enabled ? sync.error ? `Error: ${sync.error}` : sync.last ? `\xDAltima pujada ${longDate(sync.last.slice(0, 10))}` : "Activada" : sync.error ? `Error: ${sync.error}` : "Preparada, pendent de configurar")), /* @__PURE__ */ React.createElement("span", { style: { color: T.faint, fontSize: 12 } }, open ? "\u25B4" : "\u25BE")), open && /* @__PURE__ */ React.createElement("div", { style: { marginTop: 14, display: "flex", flexDirection: "column", gap: 12 } }, /* @__PURE__ */ React.createElement("div", { style: { fontSize: 12.5, color: T.faint, lineHeight: 1.5 } }, "Desa una c\xF2pia al teu Cloudflare KV cada cop que registres valors. Necessita l'endpoint al ", /* @__PURE__ */ React.createElement("code", { style: { fontFamily: FONT_NUM } }, "worker.js"), "; fins llavors, deixa-ho en blanc."), /* @__PURE__ */ React.createElement(
-    Field,
-    {
-      label: "URL de l'endpoint",
-      value: url,
-      onChange: setUrl,
-      placeholder: "https://ff-agent.xxx.workers.dev/tracker",
-      mono: false
-    }
-  ), /* @__PURE__ */ React.createElement(
-    Field,
-    {
-      label: "Token de sincronitzaci\xF3",
-      value: token,
-      onChange: setToken,
-      placeholder: "el de SYNC_TOKEN al Worker",
-      mono: false
-    }
-  ), /* @__PURE__ */ React.createElement("div", { style: { display: "flex", gap: 10 } }, /* @__PURE__ */ React.createElement(Btn, { kind: "flat", onClick: test, disabled: !ready || busy, style: { flex: 1 } }, busy === "test" ? "Provant\u2026" : "Provar i activar"), /* @__PURE__ */ React.createElement(Btn, { kind: "ghost", onClick: pull, disabled: !ready || busy, style: { flex: 1 } }, busy === "pull" ? "Baixant\u2026" : "Baixar del Worker")), sync.enabled && /* @__PURE__ */ React.createElement(
-    "button",
-    {
-      onClick: () => setSync({ ...cfg, enabled: false }),
-      style: { background: "none", border: "none", color: T.faint, fontSize: 12, padding: 0, cursor: "pointer", fontFamily: FONT_UI, textAlign: "left" }
-    },
-    "Aturar la sincronitzaci\xF3 autom\xE0tica"
-  ), /* @__PURE__ */ React.createElement("div", { style: { fontSize: 11.5, color: T.faint, lineHeight: 1.5, borderTop: `1px solid ${T.line}`, paddingTop: 10 } }, "\xABBaixar del Worker\xBB substitueix el que tens al tel\xE8fon. Fes-ho servir quan canvi\xEFs de m\xF2bil, no cada dia.")));
+  const status = sync.enabled ? sync.error ? `Error: ${sync.error}` : sync.pending ? "Pendent d'enviar" : sync.last ? `Al dia \xB7 ${longDate(sync.last.slice(0, 10))} ${new Date(sync.last).toLocaleTimeString("ca-ES", { hour: "2-digit", minute: "2-digit" })}` : "Activada" : sync.error ? `Error: ${sync.error}` : "Desactivada";
+  return h(
+    Card,
+    null,
+    h(
+      "div",
+      { onClick: () => setOpen(!open), style: { display: "flex", justifyContent: "space-between", alignItems: "center", cursor: "pointer" } },
+      h("div", null, h("div", { style: { fontSize: 13, fontWeight: 600 } }, "Sincronitzaci\xF3 amb el Worker"), h("div", { style: { fontSize: 11.5, color: sync.error ? T.loss : sync.enabled ? T.gain : T.faint, marginTop: 2 } }, status)),
+      h("span", { style: { color: T.faint, fontSize: 12 } }, open ? "▴" : "▾")
+    ),
+    open && h(
+      "div",
+      { style: { marginTop: 14, display: "flex", flexDirection: "column", gap: 12 } },
+      h("div", { style: { fontSize: 12.5, color: T.faint, lineHeight: 1.5 } }, "L'app envia els canvis al Worker i, quan l'obres, baixa el que hi hagi de nou (per exemple, el registre autom\xE0tic del bot). Si hi ha canvis als dos llocs, els fusiona: no es perd res."),
+      h(Field, { label: "URL de l'endpoint", value: url, onChange: setUrl, placeholder: "https://ff-agent.xxx.workers.dev/tracker", mono: false }),
+      h(Field, { label: "Token de sincronitzaci\xF3", value: token, onChange: setToken, placeholder: "el de SYNC_TOKEN al Worker", mono: false }),
+      h(
+        "div",
+        { style: { display: "flex", gap: 10 } },
+        h(Btn, { kind: "flat", onClick: sync.enabled ? async () => {
+          setBusy("test");
+          const ok = await syncNow();
+          flash(ok ? "Sincronitzat" : "No s'ha pogut sincronitzar");
+          setBusy(null);
+        } : activate, disabled: !ready || busy, style: { flex: 1 } }, busy === "test" ? "Connectant…" : sync.enabled ? "Sincronitzar ara" : "Activar"),
+        h(ConfirmBtn, { kind: "ghost", small: false, onConfirm: pull, disabled: !ready || busy, label: "Segur? Substitueix-ho", style: { flex: 1 } }, busy === "pull" ? "Baixant…" : "Baixar del Worker")
+      ),
+      sync.enabled && h("button", { onClick: () => setSync({ ...cfg, enabled: false }), style: { background: "none", border: "none", color: T.faint, fontSize: 12, padding: 0, cursor: "pointer", fontFamily: FONT_UI, textAlign: "left" } }, "Aturar la sincronitzaci\xF3"),
+      h("div", { style: { fontSize: 11.5, color: T.faint, lineHeight: 1.5, borderTop: `1px solid ${T.line}`, paddingTop: 10 } }, "\xABBaixar del Worker\xBB substitueix el que tens al tel\xE8fon (abans en fa una c\xF2pia autom\xE0tica). Nom\xE9s cal si canvies de m\xF2bil.")
+    )
+  );
 }
 ReactDOM.createRoot(document.getElementById("root")).render(React.createElement(App));
 if ("serviceWorker" in navigator) {
