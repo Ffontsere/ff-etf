@@ -466,9 +466,126 @@ function PeriodBar({ value, onChange }) {
     color: value === p.id ? T.gain : T.muted
   } }, p.label)));
 }
+const h = React.createElement;
+const CASH_DEFAULT = { openbank: null, tr: 0, car: 15000, emergency: 6000 };
+const CAR_TARGET = 40000;
+const BAND_FROM = "2027-10-01";
+const parseMoney = (s) => {
+  const t = String(s == null ? "" : s).trim().replace(/\s|€/g, "");
+  return parseNum(/^\d{1,3}(\.\d{3})+$/.test(t) ? t.replace(/\./g, "") : t);
+};
+const latestCash = (data) => {
+  const hist = (data.cash && data.cash.history) || {};
+  const d = Object.keys(hist).sort().pop();
+  return d ? { ...CASH_DEFAULT, ...hist[d], date: d } : { ...CASH_DEFAULT, date: null };
+};
+function summarize(data, rows) {
+  const c = latestCash(data);
+  const last = [...rows].reverse().find((r) => r.total != null);
+  let invested = 0, bonds = 0;
+  for (const e of data.etfs) {
+    if (e.archived) continue;
+    const v = last && last.per[e.id] ? last.per[e.id].value : null;
+    if (v == null) continue;
+    if (/vanguard/i.test(`${e.ticker} ${e.name}`)) bonds += v;
+    else invested += v;
+  }
+  const ob = c.openbank || 0, tr = c.tr || 0;
+  const emergency = Math.min(ob, c.emergency);
+  const car = Math.min(ob - emergency, c.car);
+  const safe = ob - emergency - car + tr + bonds;
+  const total = invested + safe + car + emergency;
+  const short = c.openbank != null && ob < c.emergency + c.car;
+  return { c, invested, bonds, safe, car, emergency, total, cash: ob + tr, short, etfDate: last ? last.date : null };
+}
+const cashText = (n) => n == null ? "" : String(n).replace(".", ",");
+function TabResum({ data, rows, persist, flash }) {
+  const s = summarize(data, rows);
+  const form = () => ({ openbank: cashText(s.c.openbank), tr: cashText(s.c.tr), car: cashText(s.c.car), emergency: cashText(s.c.emergency) });
+  const [f, setF] = useState(form);
+  const [income, setIncome] = useState("");
+  useEffect(() => {
+    setF(form());
+  }, [data.cash]);
+  const store = (values, msg) => {
+    const history = (data.cash && data.cash.history) || {};
+    persist({ ...data, cash: { history: { ...history, [todayISO()]: values } } });
+    flash(msg);
+  };
+  const read = () => {
+    const v = {};
+    for (const k of Object.keys(CASH_DEFAULT)) v[k] = parseMoney(f[k]);
+    if (Object.values(v).some((x) => x == null || x < 0)) {
+      flash("Omple els quatre imports");
+      return null;
+    }
+    return v;
+  };
+  const save = () => {
+    const v = read();
+    if (v) store(v, "Cash desat");
+  };
+  const addIncome = () => {
+    const n = parseMoney(income);
+    if (!n) return;
+    const v = read();
+    if (!v) return;
+    store({ ...v, car: Math.max(0, v.car + n) }, "Ingrés sumat al cotxe");
+    setIncome("");
+  };
+  const share = (v) => s.total > 0 ? v / s.total : 0;
+  const parts = [
+    { k: "Invertit", v: s.invested, color: "#1B8A6B", sub: "ETF i Fidelity" },
+    { k: "Segur", v: s.safe, color: "#3159B8", sub: "Cash de llarg termini i Vanguard" },
+    { k: "Cotxe", v: s.car, color: "#A97505", sub: `${pctPlain(s.car / CAR_TARGET, 0)} de ${eur(CAR_TARGET, 0)}` },
+    { k: "Emergència", v: s.emergency, color: "#7A45AE", sub: "No es toca" }
+  ];
+  const long = s.invested + s.safe;
+  const safeShare = long > 0 ? s.safe / long : null;
+  const band = safeShare == null ? null : safeShare > 0.35 ? "per sobre de la banda 25-35 %" : safeShare < 0.25 ? "per sota de la banda 25-35 %" : "dins la banda 25-35 %";
+  const title = (t) => h("div", { style: { fontSize: 13, fontWeight: 600, marginBottom: 10 } }, t);
+  const note = (t, color) => h("div", { style: { fontSize: 12, color: color || T.faint, lineHeight: 1.5, marginTop: 8 } }, t);
+  const field = (label, k) => h(Field, { label, value: f[k], onChange: (v) => setF({ ...f, [k]: v }), suffix: "€", placeholder: "0,00" });
+  return h(
+    React.Fragment,
+    null,
+    s.c.openbank == null && h(Card, { style: { borderColor: `${T.amber}88` } }, h("div", { style: { fontSize: 13 } }, "Escriu a sota el saldo d'Openbank i el cash de Trade Republic per veure el repartiment.")),
+    h(
+      Card,
+      null,
+      title("On tens els diners"),
+      h("div", { style: { display: "flex", height: 12, borderRadius: 6, overflow: "hidden", background: T.surface2, gap: 2, marginBottom: 6 } }, parts.map((p) => h("div", { key: p.k, style: { width: `${share(p.v) * 100}%`, background: p.color } }))),
+      parts.map((p) => h(
+        "div",
+        { key: p.k, style: { display: "flex", alignItems: "center", gap: 10, padding: "9px 0", borderBottom: `1px solid ${T.line}55` } },
+        h("span", { style: { width: 9, height: 9, borderRadius: 3, background: p.color, flexShrink: 0 } }),
+        h("div", { style: { flex: 1, minWidth: 0 } }, h("div", { style: { fontSize: 14, fontWeight: 600 } }, p.k), h("div", { style: { fontSize: 11.5, color: T.faint } }, p.sub)),
+        h("div", { style: { textAlign: "right", fontFamily: FONT_NUM } }, h("div", { style: { fontSize: 14 } }, eur(p.v, 0)), h("div", { style: { fontSize: 12, color: T.muted } }, pctPlain(share(p.v), 1)))
+      )),
+      h("div", { style: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14, marginTop: 12 } }, h(Stat, { label: "Cash total", value: eur(s.cash, 0), sub: pctPlain(share(s.cash), 1) }), h(Stat, { label: "En fons i ETF", value: eur(s.invested + s.bonds, 0), sub: pctPlain(share(s.invested + s.bonds), 1) })),
+      s.short && note("El saldo d'Openbank no arriba a cobrir emergència i cotxe. Revisa les xifres.", T.loss),
+      note(`Cash del ${s.c.date ? longDate(s.c.date) : "—"} · fons i ETF del ${s.etfDate ? longDate(s.etfDate) : "—"}`)
+    ),
+    safeShare != null && s.c.openbank != null && h(
+      Card,
+      null,
+      title("Llarg termini · objectiu 70/30"),
+      h("div", { style: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14 } }, h(Stat, { label: "Invertit", value: pctPlain(1 - safeShare, 1), sub: eur(s.invested, 0), big: true }), h(Stat, { label: "Segur", value: pctPlain(safeShare, 1), sub: eur(s.safe, 0), big: true })),
+      note(`La part segura està ${band}. ${todayISO() >= BAND_FROM ? "La banda ja s'aplica." : "De moment és informatiu: la banda s'aplica des de l'octubre del 2027."}`)
+    ),
+    h(
+      Card,
+      null,
+      title("Actualitzar el cash"),
+      h("div", { style: { display: "flex", flexDirection: "column", gap: 12 } }, field("Saldo total d'Openbank", "openbank"), field("Cash a Trade Republic", "tr"), field("Dins d'Openbank: cotxe", "car"), field("Dins d'Openbank: emergència", "emergency"), h(Btn, { onClick: save }, "Desar")),
+      h("div", { style: { display: "flex", gap: 8, marginTop: 14, alignItems: "flex-end" } }, h("div", { style: { flex: 1 } }, h(Field, { label: "Paga o bonus per al cotxe", value: income, onChange: setIncome, suffix: "€", placeholder: "1.300" })), h(Btn, { kind: "flat", onClick: addIncome, style: { padding: "12px 14px" } }, "Sumar")),
+      note("Quan arribi una paga, actualitza primer el saldo d'Openbank i després suma-la al cotxe.")
+    )
+  );
+}
 function App() {
   const [data, setData] = useState(null);
-  const [tab, setTab] = useState("registre");
+  const [tab, setTab] = useState("resum");
   const [storageOk, setStorageOk] = useState(true);
   const [toast, setToast] = useState(null);
   const [sync, setSyncState] = useState(loadSync);
@@ -542,6 +659,7 @@ function App() {
   const dayPct = lastRow && prevRow && prevRow.total > 0 ? (lastRow.total - lastRow.flow) / prevRow.total - 1 : null;
   const backup = backupStatus(data);
   const TABS = [
+    { id: "resum", label: "Resum", icon: "\u25CE" },
     { id: "registre", label: "Registre", icon: "\u270E" },
     { id: "cartera", label: "Cartera", icon: "\u25E7" },
     { id: "comparar", label: "Comparar", icon: "\u21C4" },
@@ -560,7 +678,7 @@ function App() {
     backdropFilter: "blur(8px)",
     borderBottom: `1px solid ${T.line}`,
     padding: "14px 16px 12px"
-  } }, /* @__PURE__ */ React.createElement("div", { style: { display: "flex", alignItems: "baseline", justifyContent: "space-between" } }, /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("div", { style: { fontSize: 10.5, color: T.muted, letterSpacing: ".14em", textTransform: "uppercase" } }, "Valor de la cartera"), /* @__PURE__ */ React.createElement("div", { style: { fontFamily: FONT_NUM, fontSize: 30, fontWeight: 600, letterSpacing: "-.03em", marginTop: 2 } }, lastRow ? eur(lastRow.total) : "\u2014")), /* @__PURE__ */ React.createElement("div", { style: { textAlign: "right" } }, /* @__PURE__ */ React.createElement("div", { style: { fontSize: 10.5, color: T.muted, letterSpacing: ".08em", textTransform: "uppercase" } }, "Darrer dia"), /* @__PURE__ */ React.createElement("div", { style: { fontFamily: FONT_NUM, fontSize: 15, color: dayDelta == null ? T.faint : dayDelta >= 0 ? T.gain : T.loss, marginTop: 4 } }, dayDelta == null ? "\u2014" : `${eurSigned(dayDelta)}`), /* @__PURE__ */ React.createElement("div", { style: { fontFamily: FONT_NUM, fontSize: 11.5, color: T.faint } }, dayPct == null ? "" : pct(dayPct)))), lastRow && /* @__PURE__ */ React.createElement("div", { style: { fontSize: 11, color: T.faint, marginTop: 6 } }, "\xDAltim registre: ", longDate(lastRow.date))), backup.stale && storageOk && /* @__PURE__ */ React.createElement("button", { onClick: () => setTab("ajustos"), style: {
+  } }, /* @__PURE__ */ React.createElement("div", { style: { display: "flex", alignItems: "baseline", justifyContent: "space-between" } }, /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("div", { style: { fontSize: 10.5, color: T.muted, letterSpacing: ".14em", textTransform: "uppercase" } }, tab === "resum" ? "Total estalviat" : "Valor de la cartera"), /* @__PURE__ */ React.createElement("div", { style: { fontFamily: FONT_NUM, fontSize: 30, fontWeight: 600, letterSpacing: "-.03em", marginTop: 2 } }, tab === "resum" ? eur(summarize(data, rows).total) : lastRow ? eur(lastRow.total) : "\u2014")), /* @__PURE__ */ React.createElement("div", { style: { textAlign: "right", display: tab === "resum" ? "none" : "block" } }, /* @__PURE__ */ React.createElement("div", { style: { fontSize: 10.5, color: T.muted, letterSpacing: ".08em", textTransform: "uppercase" } }, "Darrer dia"), /* @__PURE__ */ React.createElement("div", { style: { fontFamily: FONT_NUM, fontSize: 15, color: dayDelta == null ? T.faint : dayDelta >= 0 ? T.gain : T.loss, marginTop: 4 } }, dayDelta == null ? "\u2014" : `${eurSigned(dayDelta)}`), /* @__PURE__ */ React.createElement("div", { style: { fontFamily: FONT_NUM, fontSize: 11.5, color: T.faint } }, dayPct == null ? "" : pct(dayPct)))), lastRow && tab !== "resum" && /* @__PURE__ */ React.createElement("div", { style: { fontSize: 11, color: T.faint, marginTop: 6 } }, "\xDAltim registre: ", longDate(lastRow.date))), backup.stale && storageOk && /* @__PURE__ */ React.createElement("button", { onClick: () => setTab("ajustos"), style: {
     width: "100%",
     textAlign: "left",
     cursor: "pointer",
@@ -572,7 +690,7 @@ function App() {
     padding: "10px 16px",
     border: "none",
     borderBottom: `1px solid ${T.amber}44`
-  } }, /* @__PURE__ */ React.createElement("b", { style: { color: T.amber } }, "C\xF2pia de seguretat pendent"), " \xB7 ", backup.days == null ? "encara no n'has fet cap" : `l'\xFAltima fa ${backup.days} dies`, ". Toca aqu\xED per copiar-les."), !storageOk && /* @__PURE__ */ React.createElement("div", { style: { background: `${T.loss}22`, color: T.loss, fontSize: 12.5, padding: "10px 16px", borderBottom: `1px solid ${T.loss}44` } }, "No he pogut desar les dades. Fes una c\xF2pia des d'Ajustos \u2192 C\xF2pia de seguretat abans de tancar."), /* @__PURE__ */ React.createElement("main", { style: { padding: "16px 16px 0", display: "flex", flexDirection: "column", gap: 14 } }, tab === "registre" && /* @__PURE__ */ React.createElement(TabRegistre, { data, rows, etfs: activeEtfs, persist, flash, goto: setTab }), tab === "cartera" && /* @__PURE__ */ React.createElement(TabCartera, { data, rows, etfs: activeEtfs }), tab === "comparar" && /* @__PURE__ */ React.createElement(TabComparar, { data, rows, etfs: activeEtfs, persist }), tab === "ajustos" && /* @__PURE__ */ React.createElement(TabAjustos, { data, rows, persist, flash, sync, setSync, persistent })), toast && /* @__PURE__ */ React.createElement("div", { style: {
+  } }, /* @__PURE__ */ React.createElement("b", { style: { color: T.amber } }, "C\xF2pia de seguretat pendent"), " \xB7 ", backup.days == null ? "encara no n'has fet cap" : `l'\xFAltima fa ${backup.days} dies`, ". Toca aqu\xED per copiar-les."), !storageOk && /* @__PURE__ */ React.createElement("div", { style: { background: `${T.loss}22`, color: T.loss, fontSize: 12.5, padding: "10px 16px", borderBottom: `1px solid ${T.loss}44` } }, "No he pogut desar les dades. Fes una c\xF2pia des d'Ajustos \u2192 C\xF2pia de seguretat abans de tancar."), /* @__PURE__ */ React.createElement("main", { style: { padding: "16px 16px 0", display: "flex", flexDirection: "column", gap: 14 } }, tab === "resum" && h(TabResum, { data, rows, persist, flash }), tab === "registre" && /* @__PURE__ */ React.createElement(TabRegistre, { data, rows, etfs: activeEtfs, persist, flash, goto: setTab }), tab === "cartera" && /* @__PURE__ */ React.createElement(TabCartera, { data, rows, etfs: activeEtfs }), tab === "comparar" && /* @__PURE__ */ React.createElement(TabComparar, { data, rows, etfs: activeEtfs, persist }), tab === "ajustos" && /* @__PURE__ */ React.createElement(TabAjustos, { data, rows, persist, flash, sync, setSync, persistent })), toast && /* @__PURE__ */ React.createElement("div", { style: {
     position: "fixed",
     bottom: 96,
     left: "50%",
@@ -1085,7 +1203,7 @@ function TabAjustos({ data, rows, persist, flash, sync, setSync, persistent }) {
     persist(emptyData());
     setConfirmWipe(false);
     flash("Tot esborrat");
-  }, style: { flex: 1 } }, "S\xED, esborra-ho tot"), /* @__PURE__ */ React.createElement(Btn, { kind: "ghost", onClick: () => setConfirmWipe(false) }, "Cancel\xB7lar")) : /* @__PURE__ */ React.createElement(Btn, { kind: "danger", onClick: () => setConfirmWipe(true), style: { width: "100%" } }, "Esborrar tots els ETF i registres")), /* @__PURE__ */ React.createElement("div", { style: { textAlign: "center", color: T.faint, fontSize: 11, padding: "6px 0 10px", fontFamily: FONT_NUM } }, "seguiment-etf \xB7 v1.1"));
+  }, style: { flex: 1 } }, "S\xED, esborra-ho tot"), /* @__PURE__ */ React.createElement(Btn, { kind: "ghost", onClick: () => setConfirmWipe(false) }, "Cancel\xB7lar")) : /* @__PURE__ */ React.createElement(Btn, { kind: "danger", onClick: () => setConfirmWipe(true), style: { width: "100%" } }, "Esborrar tots els ETF i registres")), /* @__PURE__ */ React.createElement("div", { style: { textAlign: "center", color: T.faint, fontSize: 11, padding: "6px 0 10px", fontFamily: FONT_NUM } }, "seguiment-etf \xB7 v1.2"));
 }
 function SyncCard({ sync, setSync, data, persist, flash }) {
   const [url, setUrl] = useState(sync.url);

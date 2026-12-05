@@ -1,4 +1,4 @@
-const CACHE = "ff-etf-v10";
+const CACHE = "ff-etf-v11";
 const CORE = ["./", "./index.html", "./manifest.webmanifest"];
 const RUNTIME_HOSTS = ["unpkg.com", "fonts.googleapis.com", "fonts.gstatic.com"];
 self.addEventListener("install", (event) => {
