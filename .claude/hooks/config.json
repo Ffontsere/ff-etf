@@ -1,0 +1,26 @@
+{
+  "serviceWorker": {
+    "file": "sw.js",
+    "what": "CACHE (ff-etf-vN)",
+    "extra": "i la versió de l'app",
+    "ignore": [
+      ".claude/",
+      ".github/",
+      ".githooks/",
+      "tests/",
+      "dev/",
+      ".md",
+      ".gitignore",
+      "package.json",
+      "package-lock.json"
+    ]
+  },
+  "afterEdit": [
+    {
+      "when": "index.html",
+      "run": "npm run test:unit",
+      "requires": "node_modules",
+      "timeout": 120
+    }
+  ]
+}
