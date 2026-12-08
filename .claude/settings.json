@@ -7,7 +7,9 @@
       "Bash(git log:*)",
       "Bash(git checkout -b:*)",
       "Bash(git add:*)",
-      "Bash(git commit:*)"
+      "Bash(git commit:*)",
+      "Bash(npm test)",
+      "Bash(npm run test:unit)"
     ],
     "ask": [
       "Bash(git push:*)",

@@ -14,5 +14,13 @@
       "package.json",
       "package-lock.json"
     ]
-  }
+  },
+  "afterEdit": [
+    {
+      "when": "index.html",
+      "run": "npm run test:unit",
+      "requires": "node_modules",
+      "timeout": 120
+    }
+  ]
 }

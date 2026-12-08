@@ -1,0 +1,16 @@
+{
+  "name": "ff-etf",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test \"tests/*.test.mjs\"",
+    "test:unit": "node --test tests/calculs.test.mjs tests/sync.test.mjs"
+  },
+  "devDependencies": {
+    "acorn": "^8.14.0",
+    "prop-types": "15.8.1",
+    "react": "18.3.1",
+    "react-dom": "18.3.1",
+    "recharts": "2.15.4"
+  }
+}
