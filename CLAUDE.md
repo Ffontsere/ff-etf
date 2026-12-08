@@ -28,6 +28,8 @@ PWA personal d'en Francesc per seguir la seva cartera d'ETF. Publicada a https:/
 
 ## Com fer un canvi
 
+Ganxos de Claude Code (`.claude/settings.json` + `.claude/hooks/`): aturen commits a `main` i commits amb secrets, passen `node --check` a cada `<script>` després de cada edició i recorden pujar `CACHE` a `sw.js`.
+
 1. Branca nova, mai directament a `main`. Mostra el diff abans del commit.
 2. Puja la versió de l'app i `CACHE` de `sw.js`.
 3. Prova amb Playwright i **dades inventades** (mai les reals): càrrega, totes les pestanyes sense errors de consola, una restauració, una edició i un esborrat amb desfer.
