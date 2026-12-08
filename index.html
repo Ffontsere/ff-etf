@@ -615,7 +615,7 @@ const remoteNews = (prev, next) => {
   return autoDates.length ? `El bot ha afegit el registre del ${shortDate(autoDates[autoDates.length - 1])}` : "Dades actualitzades des del Worker";
 };
 const YAHOO_GUESS = { IWDA: "IWDA.AS", SEMI: "VVSM.DE", EIMI: "IS3N.DE", IUSN: "IUSN.DE" };
-const guessYahoo = (e) => YAHOO_GUESS[String(e.ticker || "").toUpperCase().trim()] || (/fidelity|msci\s*world/i.test(`${e.ticker} ${e.name}`) ? "IWDA.AS" : "");
+const guessYahoo = (e) => YAHOO_GUESS[String(e.ticker || "").toUpperCase().trim()] || (/fidelity|msci\s*world/i.test(`${e.ticker} ${e.name}`) ? "0P0001CLDK.F" : "");
 const yahooOf = (e) => (e.yahoo && String(e.yahoo).trim()) || guessYahoo(e);
 const parseQty = (s) => {
   const t = String(s == null ? "" : s).trim().replace(/\s/g, "").replace(",", ".");
@@ -627,7 +627,7 @@ const qtyText = (n) => n == null ? "" : String(n).replace(".", ",");
 const autoPlanText = (e) => {
   const sym = yahooOf(e);
   if (!sym) return "sense s\xEDmbol de Yahoo: l'has d'escriure a m\xE0";
-  const base = Number(e.shares) > 0 ? `${qtyText(e.shares)} participacions \xD7 preu de ${sym}` : `estimaci\xF3 amb el preu de ${sym}`;
+  const base = Number(e.shares) > 0 ? `${qtyText(e.shares)} participacions \xD7 ${/^0P/.test(sym) ? "valor liquidatiu" : "preu de vespre"}` : "sense participacions: el bot no l'escriu (entra-ho a m\xE0)";
   return base + (e.plan && Number(e.plan.amount) > 0 ? ` \xB7 pla de ${eur(Number(e.plan.amount), 0)} el dia ${e.plan.day}` : "");
 };
 function ConfirmBtn({ children, onConfirm, label = "Segur? Toca", style, kind = "danger", small = true, disabled }) {
@@ -1538,7 +1538,7 @@ function EtfConfig({ e, data, persist, flash, onDone }) {
   return h(
     "div",
     { style: { display: "flex", flexDirection: "column", gap: 10, padding: "10px 0 14px" } },
-    h(Field, { label: "Participacions que tens (a Trade Republic)", value: shares, onChange: setShares, placeholder: "buit = el bot ho estima" }),
+    h(Field, { label: "Participacions que tens (a Trade Republic)", value: shares, onChange: setShares, placeholder: "les que diu Trade Republic" }),
     h(Field, { label: "S\xEDmbol de Yahoo", value: yahoo, onChange: setYahoo, placeholder: guessYahoo(e) || "p. ex. IWDA.AS", mono: false }),
     h(
       "div",
@@ -1546,7 +1546,7 @@ function EtfConfig({ e, data, persist, flash, onDone }) {
       h("div", { style: { flex: 2 } }, h(Field, { label: "Pla mensual", value: amount, onChange: setAmount, placeholder: "0", suffix: "€" })),
       h("div", { style: { flex: 1 } }, h(Field, { label: "Dia", value: day, onChange: setDay, placeholder: "2" }))
     ),
-    h("div", { style: { fontSize: 11.5, color: T.faint, lineHeight: 1.5 } }, "Amb participacions, el bot calcula participacions \xD7 preu de tancament. Sense, ho estima amb la variaci\xF3 del preu des de l'\xFAltim valor que hagis escrit. El dia del pla hi suma l'aportaci\xF3. Per al fons Fidelity, deixa les participacions buides i posa IWDA.AS (mateix \xEDndex)."),
+    h("div", { style: { fontSize: 11.5, color: T.faint, lineHeight: 1.5 } }, "El bot calcula participacions \xD7 preu del vespre (ETF) o \xD7 l'\xFAltim valor liquidatiu (fons Fidelity). Sense participacions no escriu res. Despr\xE9s de cada pla mensual, actualitza aqu\xED les participacions que diu Trade Republic: fins que no ho facis, el bot no escriu aquell ETF. El s\xEDmbol de Yahoo del fons Fidelity no cal posar-lo."),
     h("div", { style: { display: "flex", gap: 10 } }, h(Btn, { onClick: save, style: { flex: 1 } }, "Desar"), h(Btn, { kind: "ghost", onClick: onDone }, "Tancar"))
   );
 }
@@ -1718,13 +1718,13 @@ function TabAjustos({ data, rows, persist, flash, sync, setSync, persistent, syn
       h(
         "div",
         { style: { display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10 } },
-        h("div", null, h("div", { style: { fontFamily: FONT_DISPLAY, fontSize: 19, fontWeight: 600 } }, "Registre autom\xE0tic del bot"), h("div", { style: { fontSize: 11.5, color: data.autoRecord ? T.gain : T.faint, marginTop: 2 } }, data.autoRecord ? "Activat \xB7 cada dia de mercat a les 17:45" : "Desactivat")),
+        h("div", null, h("div", { style: { fontFamily: FONT_DISPLAY, fontSize: 19, fontWeight: 600 } }, "Registre autom\xE0tic del bot"), h("div", { style: { fontSize: 11.5, color: data.autoRecord ? T.gain : T.faint, marginTop: 2 } }, data.autoRecord ? "Activat \xB7 cada dia de mercat a les 23:05" : "Desactivat")),
         h(Btn, { small: true, kind: data.autoRecord ? "ghost" : "primary", onClick: () => {
           persist({ ...data, autoRecord: !data.autoRecord });
           flash(data.autoRecord ? "Registre autom\xE0tic desactivat" : "Registre autom\xE0tic activat");
         } }, data.autoRecord ? "Desactivar" : "Activar")
       ),
-      note("El bot escriu el valor de cada ETF amb el preu de tancament europeu. Mai toca un valor que ja hagis escrit, i el que escrius tu sempre mana. A l'app el veur\xE0s marcat com a \xABbot\xBB."),
+      note("A les 23:05 el bot escriu participacions \xD7 preu, mai estimacions. Si falta alguna dada, no escriu aquell ETF i t'avisa. Mai toca un valor que ja hagis escrit, i el que escrius tu sempre mana. A l'app el veur\xE0s marcat com a \xABbot\xBB."),
       !sync.enabled && note("Cal tenir activada la sincronitzaci\xF3 amb el Worker (m\xE9s avall).", T.amber)
     ),
     h(
@@ -1808,7 +1808,7 @@ function TabAjustos({ data, rows, persist, flash, sync, setSync, persistent, syn
       h(ConfirmBtn, { small: false, onConfirm: wipe, label: "Segur? Toca per esborrar-ho tot", style: { width: "100%" } }, "Esborrar tots els ETF i registres"),
       note("Abans fa una c\xF2pia autom\xE0tica i atura la sincronitzaci\xF3, perqu\xE8 no s'esborri tamb\xE9 al Worker. El cash del Resum es conserva.")
     ),
-    h("div", { style: { textAlign: "center", color: T.faint, fontSize: 11, padding: "6px 0 10px", fontFamily: FONT_NUM } }, "seguiment-etf \xB7 v1.4")
+    h("div", { style: { textAlign: "center", color: T.faint, fontSize: 11, padding: "6px 0 10px", fontFamily: FONT_NUM } }, "seguiment-etf \xB7 v1.5")
   );
 }
 function SyncCard({ sync, setSync, data, flash, syncNow, writeLocal }) {
