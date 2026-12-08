@@ -13,7 +13,7 @@ import { join, extname } from 'node:path';
 const require = createRequire(import.meta.url);
 let chromium = null, falta = false;
 try { ({ chromium } = require('playwright')); }
-catch { falta = "falta Playwright: npm i --no-save playwright && npx playwright install chromium"; }
+catch { falta = "falta Playwright: npm install && npx playwright install chromium"; }
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const NM = join(ROOT, 'node_modules');
 const UNPKG = {

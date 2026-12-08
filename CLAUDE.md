@@ -35,6 +35,6 @@ Ganxos de Claude Code (`.claude/settings.json` + `.claude/hooks/`): aturen commi
 3. `npm test` (cal `npm install` la primera vegada) ha d'acabar amb 0 errors. GitHub Actions («Proves») les repeteix a cada push.
    - `tests/calculs.test.mjs`: `parseMoney`, TWR per ETF i per cartera (aportacions en dies sense valor), anualització, tipus equivalent al compte remunerat, part segura i banda 70/30, migració i validació de còpies.
    - `tests/sync.test.mjs`: fusió amb el Worker (`auto` del bot vs manual, esborrats, participacions, liquiditat).
-   - `tests/smoke.test.mjs`: Playwright amb **dades inventades** (mai les reals): càrrega, totes les pestanyes sense errors de consola, banda, una edició, un esborrat amb desfer i una restauració. React i Recharts surten de `node_modules` (mateixes versions que `index.html`; si en canvies una, canvia-la també a `package.json`). Necessita Playwright: `npm i --no-save playwright && npx playwright install chromium`.
+   - `tests/smoke.test.mjs`: Playwright amb **dades inventades** (mai les reals): càrrega, totes les pestanyes sense errors de consola, banda, una edició, un esborrat amb desfer i una restauració. React i Recharts surten de `node_modules` (mateixes versions que `index.html`; si en canvies una, canvia-la també a `package.json`). Playwright és a `package.json`; el navegador s'instal·la un cop amb `npx playwright install chromium`.
    - Càlcul nou o tocat: afegeix-ne el cas (`tests/load-app.mjs` carrega funcions d'`index.html` pel nom, sense DOM).
 4. PR amb resum curt i què ha de comprovar Francesc al mòbil.
