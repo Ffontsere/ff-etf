@@ -68,6 +68,20 @@ const FONT_NUM = "'Barlow', ui-sans-serif, system-ui, sans-serif";
 const FONT_DISPLAY = "'Barlow Condensed', 'Barlow', ui-sans-serif, system-ui, sans-serif";
 const STORAGE_KEY = "ff-etf-tracker-v1";
 const SYNC_KEY = "ff-etf-sync";
+// v1.7: adreça pròpia. A ffontsere.github.io l'app comparteix emmagatzematge amb les altres eines; aquí no.
+const APP_URL = "https://ff-etf.ffontsere.workers.dev/";
+const WORKER_URL = "https://ff-agent.ffontsere.workers.dev/tracker";
+const OLD_HOST = "ffontsere.github.io";
+const MOVED_KEY = "ff-etf-moved";
+const onOldHost = () => location.hostname === OLD_HOST;
+const isMoved = () => {
+  try {
+    return onOldHost() && localStorage.getItem(MOVED_KEY) === "1";
+  } catch {
+    return false;
+  }
+};
+const hasNothing = (d) => !d || !d.etfs.length && !Object.keys(d.snapshots || {}).length && !(d.cash && Object.keys(d.cash.history || {}).length);
 const emptySync = () => ({ url: "", token: "", enabled: false, last: null, error: null });
 const loadSync = () => {
   try {
@@ -929,7 +943,7 @@ function GoalsCard({ data, persist, flash }) {
       h(Field, { label: "Banda, m\xE0xim", value: f.hi, onChange: set("hi"), suffix: "%" })
     ),
     h(Btn, { onClick: save, style: { width: "100%", marginTop: 14 } }, "Desar els objectius"),
-    h("div", { style: { fontSize: 12.5, color: T.faint, lineHeight: 1.5, marginTop: 10 } }, "L'import d'emerg\xE8ncia es canvia al Resum, quan actualitzes el cash. El tipus d'Openbank s'usa a Comparar. El bot t\xE9 els seus propis valors i no llegeix aquests.")
+    h("div", { style: { fontSize: 12.5, color: T.faint, lineHeight: 1.5, marginTop: 10 } }, "L'import d'emerg\xE8ncia es canvia al Resum, quan actualitzes el cash. El tipus d'Openbank s'usa a Comparar. El bot fa servir la banda i el desplegament d'aqu\xED per calcular el 70/30.")
   );
 }
 function App() {
@@ -938,6 +952,7 @@ function App() {
   const [storageOk, setStorageOk] = useState(true);
   const [toast, setToast] = useState(null);
   const [sync, setSyncState] = useState(loadSync);
+  const [moved, setMoved] = useState(isMoved);
   const [persistent, setPersistent] = useState(null);
   const syncRef = useRef(sync);
   const dataRef = useRef(null);
@@ -1082,6 +1097,35 @@ function App() {
       }
     }
   }
+  // Connecta amb el Worker. Si aquí encara no hi ha res, agafa les dades del Worker tal com són, sense fusionar.
+  const connect = async (cfg) => {
+    setSync({ ...cfg, enabled: true, pending: !hasNothing(dataRef.current), error: null });
+    return syncNow();
+  };
+  // Últim pas de la mudança: només si el Worker té exactament el que hi ha aquí.
+  const leaveOldHost = async () => {
+    const c = syncRef.current;
+    let same = false;
+    if (await syncNow() && !syncRef.current.pending) {
+      try {
+        const remote = await remoteGet(c);
+        same = remote.updated === syncRef.current.base;
+      } catch {
+      }
+    }
+    if (!same) {
+      flash("No he esborrat res: primer cal que la sincronitzaci\xF3 estigui al dia");
+      return;
+    }
+    clearTimeout(pushTimer.current);
+    syncRef.current = emptySync();
+    try {
+      for (const k of [STORAGE_KEY, SYNC_KEY, AUTO_BACKUP_KEY]) localStorage.removeItem(k);
+      localStorage.setItem(MOVED_KEY, "1");
+    } catch {
+    }
+    setMoved(true);
+  };
   const persist = (next) => {
     writeLocal(next);
     const cfg = syncRef.current;
@@ -1092,6 +1136,7 @@ function App() {
   };
   const rows = useMemo(() => data ? buildTimeline(data) : [], [data]);
   const activeEtfs = useMemo(() => data ? data.etfs.filter((e) => !e.archived) : [], [data]);
+  if (moved) return h(MovedScreen);
   if (!data) {
     return /* @__PURE__ */ React.createElement("div", { style: { background: T.bg, minHeight: "100vh", color: T.faint, display: "grid", placeItems: "center", fontFamily: FONT_UI } }, "Carregant\u2026");
   }
@@ -1139,7 +1184,7 @@ function App() {
     padding: "10px 16px",
     border: "none",
     borderBottom: `1px solid ${T.amber}44`
-  } }, /* @__PURE__ */ React.createElement("b", { style: { color: T.amber } }, "C\xF2pia de seguretat pendent"), " \xB7 ", backup.days == null ? "encara no n'has fet cap" : `l'\xFAltima fa ${backup.days} dies`, ". Toca aqu\xED per copiar-les."), !storageOk && /* @__PURE__ */ React.createElement("div", { style: { background: `${T.loss}22`, color: T.loss, fontSize: 12.5, padding: "10px 16px", borderBottom: `1px solid ${T.loss}44` } }, "No he pogut desar les dades. Fes una c\xF2pia des d'Ajustos \u2192 C\xF2pia de seguretat abans de tancar."), /* @__PURE__ */ React.createElement("main", { style: { padding: "16px 16px 0", display: "flex", flexDirection: "column", gap: 14 } }, tab === "resum" && h(TabResum, { data, rows, persist, flash }), tab === "registre" && /* @__PURE__ */ React.createElement(TabRegistre, { data, rows, etfs: activeEtfs, persist, flash, goto: setTab }), tab === "cartera" && /* @__PURE__ */ React.createElement(TabCartera, { data, rows, etfs: activeEtfs }), tab === "comparar" && /* @__PURE__ */ React.createElement(TabComparar, { data, rows, etfs: activeEtfs, persist }), tab === "ajustos" && /* @__PURE__ */ React.createElement(TabAjustos, { data, rows, persist, flash, sync, setSync, persistent, syncNow, writeLocal })), toast && /* @__PURE__ */ React.createElement("div", { style: {
+  } }, /* @__PURE__ */ React.createElement("b", { style: { color: T.amber } }, "C\xF2pia de seguretat pendent"), " \xB7 ", backup.days == null ? "encara no n'has fet cap" : `l'\xFAltima fa ${backup.days} dies`, ". Toca aqu\xED per copiar-les."), !storageOk && /* @__PURE__ */ React.createElement("div", { style: { background: `${T.loss}22`, color: T.loss, fontSize: 12.5, padding: "10px 16px", borderBottom: `1px solid ${T.loss}44` } }, "No he pogut desar les dades. Fes una c\xF2pia des d'Ajustos \u2192 C\xF2pia de seguretat abans de tancar."), /* @__PURE__ */ React.createElement("main", { style: { padding: "16px 16px 0", display: "flex", flexDirection: "column", gap: 14 } }, onOldHost() && h(MoveCard, { sync, syncNow, flash, leaveOldHost }), !onOldHost() && !sync.last && hasNothing(data) && h(WelcomeCard, { sync, connect, flash }), tab === "resum" && h(TabResum, { data, rows, persist, flash }), tab === "registre" && /* @__PURE__ */ React.createElement(TabRegistre, { data, rows, etfs: activeEtfs, persist, flash, goto: setTab }), tab === "cartera" && /* @__PURE__ */ React.createElement(TabCartera, { data, rows, etfs: activeEtfs }), tab === "comparar" && /* @__PURE__ */ React.createElement(TabComparar, { data, rows, etfs: activeEtfs, persist }), tab === "ajustos" && /* @__PURE__ */ React.createElement(TabAjustos, { data, rows, persist, flash, sync, setSync, persistent, syncNow, writeLocal, connect })), toast && /* @__PURE__ */ React.createElement("div", { style: {
     position: "fixed",
     bottom: 96,
     left: "50%",
@@ -1601,7 +1646,7 @@ function SimChart({ rows, sim, productName }) {
     return /* @__PURE__ */ React.createElement("div", { style: { background: T.surface, border: `1px solid ${T.line}`, borderRadius: 3, padding: "9px 11px", fontFamily: FONT_UI, fontSize: 12, boxShadow: "0 4px 16px rgba(21,34,51,.12)" } }, /* @__PURE__ */ React.createElement("div", { style: { color: T.muted, marginBottom: 5 } }, longDate(label)), /* @__PURE__ */ React.createElement(Row, { k: "ETF", v: eur(d.etf), c: T.text }), /* @__PURE__ */ React.createElement(Row, { k: productName, v: eur(d.fix), c: T.amber }), /* @__PURE__ */ React.createElement(Row, { k: "Difer\xE8ncia", v: eurSigned(d.etf - d.fix), c: d.etf - d.fix >= 0 ? T.gain : T.loss }));
   } }), /* @__PURE__ */ React.createElement(Line, { dataKey: "fix", stroke: T.amber, strokeWidth: 1.8, strokeDasharray: "5 3", dot: false, isAnimationActive: false }), /* @__PURE__ */ React.createElement(Line, { dataKey: "etf", stroke: T.text, strokeWidth: 2.3, dot: false, isAnimationActive: false })));
 }
-function TabAjustos({ data, rows, persist, flash, sync, setSync, persistent, syncNow, writeLocal }) {
+function TabAjustos({ data, rows, persist, flash, sync, setSync, persistent, syncNow, writeLocal, connect }) {
   const [importing, setImporting] = useState(false);
   const [raw, setRaw] = useState("");
   const [showRaw, setShowRaw] = useState(false);
@@ -1833,7 +1878,7 @@ function TabAjustos({ data, rows, persist, flash, sync, setSync, persistent, syn
       ))
     ),
     h(GoalsCard, { data, persist, flash }),
-    h(SyncCard, { sync, setSync, data, flash, syncNow, writeLocal }),
+    h(SyncCard, { sync, setSync, data, flash, syncNow, writeLocal, connect }),
     h(
       Card,
       { style: { borderColor: `${T.loss}44` } },
@@ -1841,11 +1886,66 @@ function TabAjustos({ data, rows, persist, flash, sync, setSync, persistent, syn
       h(ConfirmBtn, { small: false, onConfirm: wipe, label: "Segur? Toca per esborrar-ho tot", style: { width: "100%" } }, "Esborrar tots els ETF i registres"),
       note("Abans fa una c\xF2pia autom\xE0tica i atura la sincronitzaci\xF3, perqu\xE8 no s'esborri tamb\xE9 al Worker. El cash del Resum es conserva.")
     ),
-    h("div", { style: { textAlign: "center", color: T.faint, fontSize: 11, padding: "6px 0 10px", fontFamily: FONT_NUM } }, "seguiment-etf \xB7 v1.6")
+    h("div", { style: { textAlign: "center", color: T.faint, fontSize: 11, padding: "6px 0 10px", fontFamily: FONT_NUM } }, "seguiment-etf \xB7 v1.7")
   );
 }
-function SyncCard({ sync, setSync, data, flash, syncNow, writeLocal }) {
-  const [url, setUrl] = useState(sync.url);
+const stepNote = (t) => h("div", { style: { fontSize: 13.5, color: T.muted, lineHeight: 1.5, margin: "0 0 10px" } }, t);
+function MovedScreen() {
+  return h(
+    "div",
+    { style: { background: T.bg, minHeight: "100vh", color: T.text, fontFamily: FONT_UI, padding: "40px 20px" } },
+    h("div", { style: { fontFamily: FONT_DISPLAY, fontSize: 32, fontWeight: 600, lineHeight: 1.1, marginBottom: 12 } }, "L'app s'ha mudat"),
+    stepNote("Aqu\xED ja no hi queda cap dada. Obre l'adre\xE7a nova i afegeix-la a la pantalla d'inici; aquesta icona ja la pots treure."),
+    h("a", { href: APP_URL, style: { color: T.text, fontWeight: 600, fontSize: 16 } }, "Obrir l'app nova")
+  );
+}
+function MoveCard({ sync, syncNow, flash, leaveOldHost }) {
+  const ready = sync.enabled && !!sync.token;
+  const link = { display: "block", textAlign: "center", boxSizing: "border-box", width: "100%", padding: "13px 16px", border: `1px solid ${T.text}`, borderRadius: 3, color: T.text, fontWeight: 600, fontSize: 16, textDecoration: "none" };
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(sync.token);
+    } catch {
+      flash("No s'ha pogut copiar: agafa'l d'Ajustos, Sincronitzaci\xF3");
+      return;
+    }
+    const ok = await syncNow();
+    flash(ok ? "Token copiat i dades al dia" : "Token copiat, per\xF2 no s'ha pogut sincronitzar");
+  };
+  return h(
+    Card,
+    { style: { borderColor: T.amber } },
+    h(SectionTitle, null, "L'app canvia d'adre\xE7a"),
+    stepNote("Aqu\xED comparteix espai amb les teves altres eines. A la nova, les dades queden a part."),
+    !ready && stepNote("Primer activa la sincronitzaci\xF3 amb el Worker, a Ajustos."),
+    stepNote("1. Copia el token de sincronitzaci\xF3."),
+    h(Btn, { onClick: copy, disabled: !ready, style: { width: "100%", marginBottom: 14 } }, "Copiar el token"),
+    stepNote("2. Obre l'adre\xE7a nova, enganxa-hi el token i comprova que hi surten les teves dades."),
+    h("a", { href: APP_URL, target: "_blank", rel: "noopener", style: { ...link, marginBottom: 14 } }, "Obrir l'app nova"),
+    stepNote("3. Quan ho hagis comprovat, esborra les dades d'aquesta adre\xE7a. Les de l'app nova no es toquen."),
+    h(ConfirmBtn, { small: false, disabled: !ready, onConfirm: leaveOldHost, label: "Segur? Toca per esborrar-les d'aqu\xED", style: { width: "100%" } }, "Ja les veig a l'app nova")
+  );
+}
+function WelcomeCard({ sync, connect, flash }) {
+  const [token, setToken] = useState("");
+  const [busy, setBusy] = useState(false);
+  const go = async () => {
+    setBusy(true);
+    const ok = await connect({ ...sync, url: WORKER_URL, token: token.trim() });
+    flash(ok ? "Dades recuperades" : "No s'ha pogut connectar: revisa el token");
+    setBusy(false);
+  };
+  return h(
+    Card,
+    { style: { borderColor: T.amber } },
+    h(SectionTitle, null, "Recupera les teves dades"),
+    stepNote("Enganxa el token de sincronitzaci\xF3. El trobar\xE0s a l'app antiga, amb el bot\xF3 \xABCopiar el token\xBB."),
+    h(Field, { label: "Token de sincronitzaci\xF3", value: token, onChange: setToken, mono: false }),
+    h(Btn, { onClick: go, disabled: !token.trim() || busy, style: { width: "100%", marginTop: 14 } }, busy ? "Connectant\u2026" : "Connectar")
+  );
+}
+function SyncCard({ sync, setSync, data, flash, syncNow, writeLocal, connect }) {
+  const [url, setUrl] = useState(sync.url || WORKER_URL);
   const [token, setToken] = useState(sync.token);
   const [busy, setBusy] = useState(null);
   const [open, setOpen] = useState(!sync.url);
@@ -1853,8 +1953,7 @@ function SyncCard({ sync, setSync, data, flash, syncNow, writeLocal }) {
   const ready = !!cfg.url && !!cfg.token;
   const activate = async () => {
     setBusy("test");
-    setSync({ ...cfg, enabled: true, pending: true, error: null });
-    const ok = await syncNow();
+    const ok = await connect(cfg);
     flash(ok ? "Sincronitzaci\xF3 activada" : "No s'ha pogut connectar");
     setBusy(null);
   };
@@ -1888,7 +1987,7 @@ function SyncCard({ sync, setSync, data, flash, syncNow, writeLocal }) {
       "div",
       { style: { marginTop: 14, display: "flex", flexDirection: "column", gap: 12 } },
       h("div", { style: { fontSize: 12.5, color: T.faint, lineHeight: 1.5 } }, "L'app envia els canvis al Worker i, quan l'obres, baixa el que hi hagi de nou. Si hi ha canvis als dos llocs, els fusiona: no es perd res."),
-      h(Field, { label: "URL de l'endpoint", value: url, onChange: setUrl, placeholder: "https://ff-agent.xxx.workers.dev/tracker", mono: false }),
+      h(Field, { label: "URL de l'endpoint", value: url, onChange: setUrl, placeholder: WORKER_URL, mono: false }),
       h(Field, { label: "Token de sincronitzaci\xF3", value: token, onChange: setToken, placeholder: "el de SYNC_TOKEN al Worker", mono: false }),
       h(
         "div",

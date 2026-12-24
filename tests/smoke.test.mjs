@@ -257,3 +257,85 @@ t('service worker: funciona sense connexió i no esborra la memòria cau d\'altr
   await page.getByRole('button', { name: 'Ajustos' }).first().waitFor();
   await ctx.close();
 });
+
+async function origen(host, data, sync) { // l'app servida des d'una adreça concreta, amb el Worker simulat
+  const ctx = await browser.newContext({ viewport: { width: 400, height: 860 }, serviceWorkers: 'block', permissions: ['clipboard-read', 'clipboard-write'] });
+  const page = await ctx.newPage();
+  const wk = { remote: { updated: 'v1', data: FAKE }, errada: false };
+  await page.route('**/*', async (route) => {
+    const q = route.request(), u = new URL(q.url());
+    if (u.origin === new URL(host).origin) {
+      const f = u.pathname.replace(new URL(host).pathname, '') || 'index.html';
+      try { return await route.fulfill({ body: await readFile(join(ROOT, f)), contentType: TYPES[extname(f)] || 'application/octet-stream' }); } catch { return route.fulfill({ status: 404 }); }
+    }
+    if (q.url() !== WORKER) return route.abort();
+    const headers = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' };
+    if (q.method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
+    if (wk.errada || q.headers().authorization !== 'Bearer prova') return route.fulfill({ status: 401, headers, json: {} });
+    if (q.method() === 'GET') return route.fulfill({ headers, json: wk.remote });
+    const b = q.postDataJSON();
+    if (b.base !== wk.remote.updated) return route.fulfill({ status: 409, headers, json: {} });
+    wk.remote = { updated: `v${Math.random()}`, data: b.data };
+    return route.fulfill({ headers, json: { ok: true, updated: wk.remote.updated } });
+  });
+  if (data) await page.addInitScript(([k, d, s]) => { if (!sessionStorage.getItem('x')) { sessionStorage.setItem('x', '1'); localStorage.setItem(k, d); if (s) localStorage.setItem('ff-etf-sync', s); localStorage.setItem('altra-app', 'intacta'); } }, [KEY, JSON.stringify(data), sync && JSON.stringify(sync)]);
+  await page.goto(host);
+  await page.getByRole('button', { name: 'Ajustos' }).first().waitFor();
+  return { page, wk, ctx };
+}
+
+t('mudança: de l\'adreça antiga a la nova sense perdre res', async () => {
+  const cfg = { url: WORKER, token: 'prova', enabled: true, base: 'v1' };
+  const vell = await origen('https://ffontsere.github.io/ff-etf/', FAKE, cfg);
+  await vell.page.getByRole('button', { name: 'Copiar el token' }).click();
+  await vell.page.getByText('Token copiat i dades al dia').waitFor();
+  assert.equal(await vell.page.evaluate(() => navigator.clipboard.readText()), 'prova');
+  // amb el Worker caigut no esborra res
+  const surt = async () => { await vell.page.getByRole('button', { name: 'Ja les veig a l\'app nova' }).click(); await vell.page.getByRole('button', { name: /Segur\? Toca per esborrar-les/ }).click(); };
+  vell.wk.errada = true;
+  await surt();
+  await vell.page.getByText(/No he esborrat res/).waitFor();
+  assert.ok(await vell.page.evaluate((k) => localStorage.getItem(k), KEY));
+  vell.wk.errada = false;
+  await surt();
+  await vell.page.getByText('L\'app s\'ha mudat').waitFor();
+  assert.deepEqual(await vell.page.evaluate(() => Object.keys(localStorage).sort()), ['altra-app', 'ff-etf-moved']);
+  await vell.page.reload();
+  await vell.page.getByText('L\'app s\'ha mudat').waitFor();
+  assert.deepEqual(vell.wk.remote.data.snapshots, FAKE.snapshots);
+  await vell.ctx.close();
+});
+
+t('adreça nova: amb el token recupera les dades del Worker tal com són', async () => {
+  const meves = { ...FAKE, products: [{ id: 'p', name: 'Un altre compte', rate: 2 }], settings: { deployMonthly: 500 } };
+  const nou = await origen('https://ff-etf.ffontsere.workers.dev/');
+  nou.wk.remote = { updated: 'v7', data: meves };
+  assert.equal(await nou.page.getByText('L\'app canvia d\'adreça').count(), 0);
+  await nou.page.getByLabel('Token de sincronització').fill('dolent');
+  await nou.page.getByRole('button', { name: 'Connectar' }).click();
+  await nou.page.getByText('No s\'ha pogut connectar: revisa el token').waitFor();
+  assert.equal(nou.wk.remote.updated, 'v7');
+  await nou.page.getByLabel('Token de sincronització').fill('prova');
+  await nou.page.getByRole('button', { name: 'Connectar' }).click();
+  await nou.page.waitForFunction((k) => JSON.parse(localStorage.getItem(k) || '{}').etfs?.length === 2, KEY);
+  assert.deepEqual(await nou.page.evaluate((k) => JSON.parse(localStorage.getItem(k)), KEY), meves);
+  assert.equal(nou.wk.remote.updated, 'v7', 'no ha reescrit el Worker');
+  await nou.ctx.close();
+});
+
+t('Worker de l\'adreça pròpia: només serveix l\'app, amb capçaleres de seguretat', async () => {
+  const w = (await import('../cloudflare/worker.js')).default;
+  const real = globalThis.fetch, demanats = [];
+  globalThis.fetch = async (u) => { demanats.push(u); return new Response('hola', { headers: { 'content-type': 'text/html', 'set-cookie': 'a=1' } }); };
+  try {
+    const get = (p, o) => w.fetch(new Request(`https://ff-etf.ffontsere.workers.dev${p}`, o));
+    const r = await get('/');
+    assert.equal(r.status, 200);
+    assert.match(r.headers.get('content-security-policy'), /frame-ancestors 'none'/);
+    assert.equal(r.headers.get('set-cookie'), null);
+    assert.match((await get('/lib/react-18.3.1.js')).headers.get('cache-control'), /immutable/);
+    for (const p of ['/tests/x', '/CLAUDE.md', '/lib/%2e%2e/x', '/.claude/settings.json', '//altre.com']) assert.equal((await get(p)).status, 404, p);
+    assert.equal((await get('/', { method: 'POST' })).status, 405);
+    assert.deepEqual(demanats, ['https://ffontsere.github.io/ff-etf/', 'https://ffontsere.github.io/ff-etf/lib/react-18.3.1.js']);
+  } finally { globalThis.fetch = real; }
+});
