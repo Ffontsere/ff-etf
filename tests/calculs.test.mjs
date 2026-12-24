@@ -6,6 +6,7 @@ import { loadApp } from './load-app.mjs';
 const A = loadApp([
   'DAY', 'ts', 'parseNum', 'parseMoney', 'buildTimeline', 'twrBetween', 'annualize', 'simulateFixed',
   'solveEquivalentRate', 'CASH_DEFAULT', 'latestCash', 'cashAt', 'splitBuckets', 'summarize',
+  'DEPLOY', 'pendingDeployment', 'longTermSplit',
   'uid', 'OPENBANK', 'MIGRATION', 'migrate', 'ISO_DAY', 'validateData',
 ]);
 const near = (a, b, eps = 1e-9) => assert.ok(Math.abs(a - b) < eps, `${a} ≠ ${b}`);
@@ -66,7 +67,7 @@ test('comparació amb el compte remunerat: tipus equivalent', () => {
 test('Vanguard compta com a part segura; emergència i cotxe surten de l\'Openbank', () => {
   const data = { etfs: [{ id: 'f', ticker: 'FID', name: 'Fidelity MSCI World' }, { id: 'v', ticker: 'VAN', name: 'Vanguard bonds' },
     { id: 'x', ticker: 'OLD', archived: true }] };
-  const row = { per: { f: { value: 70000 }, v: { value: 10000 }, x: { value: 999 } } };
+  const row = { per: { f: { value: 70000 }, v: { value: 10000 }, x: { value: 0 } } }; // buildTimeline deixa els venuts a 0 des de la venda
   const b = A.splitBuckets(data, row, { openbank: 30000, tr: 5000, car: 15000, emergency: 6000 });
   assert.deepEqual({ ...b }, { invested: 70000, bonds: 10000, emergency: 6000, car: 15000, safe: 9000 + 5000 + 10000,
     total: 70000 + 24000 + 15000 + 6000, cash: 35000 });
@@ -105,4 +106,41 @@ test('restauració: valida l\'esquema abans d\'acceptar una còpia', () => {
   assert.match(A.validateData({ etfs: [], snapshots: { '1/1/2026': {} } }), /data invàlida/);
   assert.match(A.validateData({ etfs: [], snapshots: { '2026-01-01': { values: { a: 'deu' } } } }), /valor invàlid/);
   assert.match(A.validateData({ etfs: [{ ticker: 'A' }], snapshots: {} }), /identificador/);
+});
+
+test('ETF venut: surt del valor des de la venda, conserva el guany i no altera el rendiment', () => {
+  const snaps = {
+    '2026-01-01': { values: { a: 1000, b: 500 }, flows: { a: 1000, b: 500 } },
+    '2026-02-01': { values: { a: 1100, b: 600 }, flows: {} },
+    '2026-03-01': { values: { a: 1210 }, flows: {} },
+  };
+  const e = (o) => [{ id: 'a', ticker: 'A' }, { id: 'b', ticker: 'B', ...o }];
+  const viu = rows(snaps, e({}));
+  for (const o of [{ archived: true, archivedAt: '2026-02-01' }, { archived: true }]) { // també els marcats abans de la v1.6, sense data
+    const r = rows(snaps, e(o));
+    assert.equal(r[0].total, 1500, 'abans de la venda no canvia');
+    assert.equal(r[1].total, 1100);
+    near(r[1].idx, viu[1].idx);
+    near(r[2].idx, r[1].idx * 1.1);
+    assert.equal(r[2].total - r[2].invested, 310, 'guany: 210 de A i 100 de B');
+  }
+  assert.equal(viu[2].total, 1810);
+});
+
+test('posició amb guany previ: entra pel seu valor i no compta com a guany del dia', () => {
+  const snaps = { '2026-01-01': { values: { a: 1000 }, flows: { a: 1000 } }, '2026-02-01': { values: { a: 1000, n: 1500 }, flows: { n: 1000 } } };
+  const r = rows(snaps, [{ id: 'a', ticker: 'A' }, { id: 'n', ticker: 'N', prior: true }]);
+  near(r[1].idx, 100);
+  assert.equal(r[1].total - r[0].total - r[1].ext, 0);
+  assert.equal(r[1].total - r[1].invested, 500, 'el guany total sí que hi és');
+});
+
+test('desplegament pendent: mateix criteri que el bot', () => {
+  const left = (d) => A.pendingDeployment(750, d).left;
+  assert.deepEqual(['2026-11-01', '2026-11-02', '2026-12-24', '2027-01-03', '2027-01-04', '2027-10-03', '2027-10-04'].map(left), [12, 11, 10, 10, 9, 1, 0]);
+  const st = { deployMonthly: 750 };
+  const x = A.longTermSplit({ invested: 6000, safe: 14000, bonds: 0 }, st, '2027-01-11');
+  assert.deepEqual({ ...x }, { left: 9, pending: 6750, invested: 12750, safe: 7250, total: 20000 }); // 36,3 % segur, com el bot
+  assert.equal(A.longTermSplit({ invested: 0, safe: 3000, bonds: 1000 }, st, '2027-01-11').pending, 2000, 'mai més que el cash');
+  assert.equal(A.longTermSplit({ invested: 1, safe: 1, bonds: 0 }, { deployMonthly: 0 }, '2027-01-11').pending, 0);
 });

@@ -8,6 +8,7 @@ PWA personal d'en Francesc per seguir la seva cartera d'ETF. Publicada a https:/
 
 - `index.html`: app ja compilada (React 18 UMD + Recharts). **Els canvis es fan directament aquí**: el JSX antic no està al dia.
 - `sw.js`: service worker. Puja `CACHE` (`ff-etf-vN`) a cada publicació.
+- `lib/`: React, Recharts i la tipografia Barlow, allotjats aquí (versió al nom del fitxer; si en canvies una, canvia-la també a `index.html` i a `LIBS` de `sw.js`).
 - `manifest.webmanifest`.
 - Dades a `localStorage`, sincronitzades amb el Worker personal `ff-agent` (`/tracker`), que també és el bot de Telegram. Infraestructura personal: prefix `ff-`, KV `FF_DATA`.
 
@@ -18,12 +19,14 @@ PWA personal d'en Francesc per seguir la seva cartera d'ETF. Publicada a https:/
 - **Càlculs:**
   - TWR per ETF i per cartera, descomptant aportacions (també en dies sense valor).
   - `parseMoney` a tots els imports («2.035» = 2.035 €).
-  - Banda 70/30 amb la mateixa convenció que el bot.
+  - Banda 70/30 amb la mateixa convenció que el bot: el desplegament pendent compta com a invertit (`pendingDeployment` aquí i al Worker).
+  - ETF venut: surt del valor des d'`archivedAt`. ETF afegit amb guany previ: `prior: true`, entra pel seu valor.
   - Comparar amb el compte remunerat d'Openbank (tipus configurable).
-  - Els registres `auto` del bot no sobreescriuen valors manuals.
-- **Service worker:** xarxa primer per a la pàgina, memòria cau de reserva; llibreries desades a `install`.
+  - El registre automàtic del bot es va suprimir (24-12-2026). Els registres antics marcats `auto` es conserven i no sobreescriuen valors manuals.
+- **Registre:** en desar, només canvien els camps que s'han tocat.
+- **Service worker:** xarxa primer per a la pàgina, memòria cau de reserva; llibreries desades a `install`. Només s'esborren memòries cau `ff-etf-*` (altres apps comparteixen domini).
 - **Disseny:** sense mode fosc i sense aspecte de plantilla; mantén la línia de la v1.4 (Barlow, colors de canonades). Contrast 4,5:1 i `aria-label` a la navegació.
-- **Seguretat:** cap token al codi ni a la consola ni a les URL. Scripts externs amb `integrity` o allotjats al repo.
+- **Seguretat:** cap token al codi ni a la consola ni a les URL. Cap script ni font extern: tot a `lib/`. La CSP d'`index.html` només permet connectar amb el Worker `ff-agent`.
 - Si un canvi afecta el format de dades o `/tracker`, cal canviar també el Worker `ff-agent` (no és en aquest repo): digues-ho.
 
 ## Com fer un canvi
@@ -35,6 +38,6 @@ Ganxos de Claude Code (`.claude/settings.json` + `.claude/hooks/`): aturen commi
 3. `npm test` (cal `npm install` la primera vegada) ha d'acabar amb 0 errors. GitHub Actions («Proves») les repeteix a cada push.
    - `tests/calculs.test.mjs`: `parseMoney`, TWR per ETF i per cartera (aportacions en dies sense valor), anualització, tipus equivalent al compte remunerat, part segura i banda 70/30, migració i validació de còpies.
    - `tests/sync.test.mjs`: fusió amb el Worker (`auto` del bot vs manual, esborrats, participacions, liquiditat).
-   - `tests/smoke.test.mjs`: Playwright amb **dades inventades** (mai les reals): càrrega, totes les pestanyes sense errors de consola, banda, una edició, un esborrat amb desfer i una restauració. React i Recharts surten de `node_modules` (mateixes versions que `index.html`; si en canvies una, canvia-la també a `package.json`). Playwright és a `package.json`; el navegador s'instal·la un cop amb `npx playwright install chromium`.
+   - `tests/smoke.test.mjs`: Playwright amb **dades inventades** (mai les reals): càrrega, totes les pestanyes sense errors de consola, banda, una edició, un esborrat amb desfer i una restauració. Qualsevol petició externa fa fallar la prova. Playwright és a `package.json`; el navegador s'instal·la un cop amb `npx playwright install chromium`.
    - Càlcul nou o tocat: afegeix-ne el cas (`tests/load-app.mjs` carrega funcions d'`index.html` pel nom, sense DOM).
 4. PR amb resum curt i què ha de comprovar Francesc al mòbil.
