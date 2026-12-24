@@ -1,6 +1,6 @@
 # ff-etf
 
-PWA personal d'en Francesc per seguir la seva cartera d'ETF. Publicada a https://ffontsere.github.io/ff-etf/ des de `main`.
+PWA personal d'en Francesc per seguir la seva cartera d'ETF. Adreça: https://ff-etf.ffontsere.workers.dev/. Es publica fent merge a `main`: GitHub Pages la construeix i el Worker `ff-etf` (`cloudflare/`) la serveix en un origen propi, separat de les altres apps. Aquest Worker només s'ha de tornar a desplegar si canvia `cloudflare/`.
 
 **Idioma:** respon sempre en català, curt i directe. Interfície en català, formats `ca-ES`.
 
@@ -10,6 +10,8 @@ PWA personal d'en Francesc per seguir la seva cartera d'ETF. Publicada a https:/
 - `sw.js`: service worker. Puja `CACHE` (`ff-etf-vN`) a cada publicació.
 - `lib/`: React, Recharts i la tipografia Barlow, allotjats aquí (versió al nom del fitxer; si en canvies una, canvia-la també a `index.html` i a `LIBS` de `sw.js`).
 - `manifest.webmanifest`.
+- `cloudflare/`: Worker de l'adreça pròpia (capçaleres de seguretat i llista de fitxers permesos). Si canvies la CSP, canvia-la aquí i a `index.html`.
+- `.github/workflows/vigilant.yml`: cada dia feiner comprova `/health` del bot i obre una incidència si el brief no ha arribat.
 - Dades a `localStorage`, sincronitzades amb el Worker personal `ff-agent` (`/tracker`), que també és el bot de Telegram. Infraestructura personal: prefix `ff-`, KV `FF_DATA`.
 
 ## Regles

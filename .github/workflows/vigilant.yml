@@ -1,0 +1,37 @@
+# Cada dia feiner comprova que el brief del matí del bot ff-agent ha arribat. Si no, obre una incidència
+# (GitHub t'envia un correu) i la tanca sola quan el bot torna a anar bé.
+name: Vigilant del bot
+on:
+  schedule:
+    - cron: '40 8 * * 1-5' # 09:40 a l'hivern, 10:40 a l'estiu
+  workflow_dispatch:
+permissions:
+  issues: write
+jobs:
+  vigila:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TITOL: El bot ff-agent no va bé
+    steps:
+      - run: |
+          ok=no
+          for i in 1 2 3; do
+            code=$(curl -s -m 30 -o resposta.json -w '%{http_code}' https://ff-agent.ffontsere.workers.dev/health || true)
+            if [ "$code" = 200 ]; then ok=si; break; fi
+            if [ "$i" != 3 ]; then sleep 60; fi
+          done
+          obert=$(gh issue list --state open --json number,title --jq '[.[] | select(.title == env.TITOL)][0].number // empty')
+          if [ "$ok" = si ]; then
+            echo "Bot al dia"
+            if [ -n "$obert" ]; then gh issue close "$obert" --comment "El bot torna a anar bé."; fi
+            exit 0
+          fi
+          motiu=$(jq -r '.reason // empty' resposta.json 2>/dev/null | head -c 200 || true)
+          echo "Bot amb problemes: ${motiu:-no respon} (codi $code)"
+          if [ -z "$obert" ]; then
+            printf 'Motiu: %s (codi %s).\n\nEnvia `/log` i `/status` al bot de Telegram per veure què ha passat. Aquesta incidència es tancarà sola quan torni a anar bé.\n' "${motiu:-el Worker no respon}" "$code" > cos.md
+            gh issue create --title "$TITOL" --body-file cos.md --assignee "$GITHUB_REPOSITORY_OWNER"
+          fi

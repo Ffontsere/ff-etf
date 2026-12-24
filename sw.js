@@ -1,5 +1,5 @@
 const PREFIX = "ff-etf-";
-const CACHE = "ff-etf-v15";
+const CACHE = "ff-etf-v16";
 const CORE = ["./", "./index.html", "./manifest.webmanifest"];
 // Llibreries i tipografies al mateix repositori: cap servidor extern.
 const LIBS = [
@@ -26,7 +26,8 @@ self.addEventListener("fetch", (event) => {
   if (url.origin !== self.location.origin) return;
   // La pàgina: primer la xarxa (així una versió nova es veu a la primera), i la còpia si no hi ha connexió.
   if (req.mode === "navigate") {
-    event.respondWith(fetch(req).then((res) => put(req, res)).catch(() => caches.match(req).then((hit) => hit || caches.match("./index.html"))));
+    const saved = () => caches.match(req).then((hit) => hit || caches.match("./index.html"));
+    event.respondWith(fetch(req).then((res) => res.status >= 500 ? saved().then((hit) => hit || res) : put(req, res)).catch(saved));
     return;
   }
   event.respondWith(
