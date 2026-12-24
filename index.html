@@ -2,16 +2,20 @@
 <html lang="ca">
 <head>
 <meta charset="utf-8" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self' https://ff-agent.ffontsere.workers.dev; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <title>ff-etf · Seguiment d'ETF</title>
 <meta name="theme-color" content="#E9ECE7" />
 <meta name="mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="default" />
 <link rel="manifest" href="manifest.webmanifest" />
-<link rel="preconnect" href="https://fonts.googleapis.com" />
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&family=Barlow+Condensed:wght@500;600&display=swap" />
 <style>
+  @font-face { font-family: 'Barlow'; font-style: normal; font-weight: 400; font-display: swap; src: url(lib/fonts/barlow-400.woff2) format('woff2'); }
+  @font-face { font-family: 'Barlow'; font-style: normal; font-weight: 500; font-display: swap; src: url(lib/fonts/barlow-500.woff2) format('woff2'); }
+  @font-face { font-family: 'Barlow'; font-style: normal; font-weight: 600; font-display: swap; src: url(lib/fonts/barlow-600.woff2) format('woff2'); }
+  @font-face { font-family: 'Barlow'; font-style: normal; font-weight: 700; font-display: swap; src: url(lib/fonts/barlow-700.woff2) format('woff2'); }
+  @font-face { font-family: 'Barlow Condensed'; font-style: normal; font-weight: 500; font-display: swap; src: url(lib/fonts/barlow-condensed-500.woff2) format('woff2'); }
+  @font-face { font-family: 'Barlow Condensed'; font-style: normal; font-weight: 600; font-display: swap; src: url(lib/fonts/barlow-condensed-600.woff2) format('woff2'); }
   html, body { margin: 0; padding: 0; background: #E9ECE7; }
   #root { min-height: 100vh; }
   #boot { display: grid; place-items: center; min-height: 100vh; color: #5F6C78;
@@ -20,10 +24,10 @@
 </head>
 <body>
 <div id="root"><div id="boot">Carregant ff-etf…</div></div>
-<script src="https://unpkg.com/react@18.3.1/umd/react.production.min.js" crossorigin></script>
-<script src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.production.min.js" crossorigin></script>
-<script src="https://unpkg.com/prop-types@15.8.1/prop-types.min.js" crossorigin></script>
-<script src="https://unpkg.com/recharts@2.15.4/umd/Recharts.js" crossorigin></script>
+<script src="lib/react-18.3.1.js"></script>
+<script src="lib/react-dom-18.3.1.js"></script>
+<script src="lib/prop-types-15.8.1.js"></script>
+<script src="lib/recharts-2.15.4.js"></script>
 <script>
 if (!window.React || !window.Recharts) {
   document.getElementById('boot').textContent = "No s'han pogut carregar les llibreries. Obre l'app un cop amb connexió.";
@@ -172,6 +176,14 @@ function buildTimeline(data) {
   const cumFlow = {};
   const idx = {};
   const started = {};
+  // Un ETF venut surt de la cartera a la data de venda, com una retirada pel seu valor (el guany es conserva).
+  const saleAt = {}, sold = {};
+  for (const e of etfs) if (e.archived) {
+    saleAt[e.id] = e.archivedAt || [...dates].reverse().find((d) => {
+      const v = (data.snapshots[d].values || {})[e.id];
+      return v != null && v !== "";
+    }) || null;
+  }
   let portIdx = 100;
   let prevTotal = null;
   let portStarted = false;
@@ -179,10 +191,17 @@ function buildTimeline(data) {
   for (const date of dates) {
     const snap = data.snapshots[date] || { values: {}, flows: {} };
     const per = {};
-    let total = 0, totalFlow = 0, totalCum = 0, any = false;
+    let total = 0, totalFlow = 0, totalCum = 0, totalExt = 0, any = false;
     for (const e of etfs) {
+      if (sold[e.id]) {
+        per[e.id] = { value: 0, flow: 0, cum: cumFlow[e.id], idx: idx[e.id] };
+        totalCum += cumFlow[e.id];
+        any = true;
+        continue;
+      }
       const rawV = (_a = snap.values) == null ? void 0 : _a[e.id];
-      const f = Number(((_b = snap.flows) == null ? void 0 : _b[e.id]) || 0);
+      let f = Number(((_b = snap.flows) == null ? void 0 : _b[e.id]) || 0);
+      let ext = f;
       const hasV = rawV != null && rawV !== "" && Number.isFinite(Number(rawV));
       if (!hasV && f === 0 && last[e.id] == null) {
         per[e.id] = null;
@@ -193,6 +212,7 @@ function buildTimeline(data) {
         if (!started[e.id]) {
           idx[e.id] = 100;
           started[e.id] = true;
+          if (e.prior) ext = value2;
         } else if (lastExplicit[e.id] != null && lastExplicit[e.id] > 0) {
           const flowsBetween = (pendingFlow[e.id] || 0) + f;
           const r = (value2 - flowsBetween) / lastExplicit[e.id];
@@ -205,6 +225,12 @@ function buildTimeline(data) {
         pendingFlow[e.id] = (pendingFlow[e.id] || 0) + f;
         if (last[e.id] != null) last[e.id] = last[e.id] + f;
       }
+      if (saleAt[e.id] && date >= saleAt[e.id] && last[e.id] != null) {
+        f -= last[e.id];
+        ext -= last[e.id];
+        last[e.id] = 0;
+        sold[e.id] = true;
+      }
       cumFlow[e.id] = (cumFlow[e.id] || 0) + f;
       const value = last[e.id];
       per[e.id] = { value, flow: f, cum: cumFlow[e.id], idx: idx[e.id] };
@@ -213,6 +239,7 @@ function buildTimeline(data) {
         any = true;
       }
       totalFlow += f;
+      totalExt += ext;
       totalCum += cumFlow[e.id] || 0;
     }
     if (any) {
@@ -220,7 +247,7 @@ function buildTimeline(data) {
         portIdx = 100;
         portStarted = true;
       } else if (prevTotal != null && prevTotal > 0) {
-        const r = (total - totalFlow) / prevTotal;
+        const r = (total - totalExt) / prevTotal;
         portIdx = portIdx * Math.max(r, 1e-4);
       }
       prevTotal = total;
@@ -231,6 +258,7 @@ function buildTimeline(data) {
       per,
       total: any ? total : null,
       flow: totalFlow,
+      ext: totalExt,
       invested: totalCum,
       idx: portIdx
     });
@@ -614,21 +642,11 @@ const remoteNews = (prev, next) => {
   const autoDates = Object.keys(next.snapshots).filter((d) => next.snapshots[d].auto && Object.keys(next.snapshots[d].auto).length && JSON.stringify(ps[d]) !== JSON.stringify(next.snapshots[d])).sort();
   return autoDates.length ? `El bot ha afegit el registre del ${shortDate(autoDates[autoDates.length - 1])}` : "Dades actualitzades des del Worker";
 };
-const YAHOO_GUESS = { IWDA: "IWDA.AS", SEMI: "VVSM.DE", EIMI: "IS3N.DE", IUSN: "IUSN.DE" };
-const guessYahoo = (e) => YAHOO_GUESS[String(e.ticker || "").toUpperCase().trim()] || (/fidelity|msci\s*world/i.test(`${e.ticker} ${e.name}`) ? "0P0001CLDK.F" : "");
-const yahooOf = (e) => (e.yahoo && String(e.yahoo).trim()) || guessYahoo(e);
 const parseQty = (s) => {
   const t = String(s == null ? "" : s).trim().replace(/\s/g, "").replace(",", ".");
   if (!t) return null;
   const n = Number(t);
   return Number.isFinite(n) ? n : null;
-};
-const qtyText = (n) => n == null ? "" : String(n).replace(".", ",");
-const autoPlanText = (e) => {
-  const sym = yahooOf(e);
-  if (!sym) return "sense s\xEDmbol de Yahoo: l'has d'escriure a m\xE0";
-  const base = Number(e.shares) > 0 ? `${qtyText(e.shares)} participacions \xD7 ${/^0P/.test(sym) ? "valor liquidatiu" : "preu de vespre"}` : "sense participacions: el bot no l'escriu (entra-ho a m\xE0)";
-  return base + (e.plan && Number(e.plan.amount) > 0 ? ` \xB7 pla de ${eur(Number(e.plan.amount), 0)} el dia ${e.plan.day}` : "");
 };
 function ConfirmBtn({ children, onConfirm, label = "Segur? Toca", style, kind = "danger", small = true, disabled }) {
   const [armed, setArmed] = useState(false);
@@ -644,8 +662,25 @@ function ConfirmBtn({ children, onConfirm, label = "Segur? Toca", style, kind = 
     } else setArmed(true);
   } }, armed ? label : children);
 }
-const SETTINGS_DEFAULT = { carTarget: 4e4, safeTarget: 30, bandLow: 25, bandHigh: 35, bandFrom: "2027-10-01" };
+const SETTINGS_DEFAULT = { carTarget: 4e4, safeTarget: 30, bandLow: 25, bandHigh: 35, bandFrom: "2027-10-01", deployMonthly: 750 };
 const settingsOf = (data) => ({ ...SETTINGS_DEFAULT, ...data.settings || {} });
+// Desplegament pendent cap al fons: 12 aportacions, de novembre del 2026 a octubre del 2027, el dia 2 (o el primer feiner).
+// Mateix criteri que pendingDeployment() del bot: si canvia l'un, cal canviar l'altre.
+const DEPLOY = { firstYear: 2026, firstMonth: 11, months: 12, day: 2 };
+const pendingDeployment = (monthly, today) => {
+  let left = 0;
+  for (let i = 0; i < DEPLOY.months; i++) {
+    const d = new Date(Date.UTC(DEPLOY.firstYear, DEPLOY.firstMonth - 1 + i, DEPLOY.day, 12));
+    while (d.getUTCDay() === 0 || d.getUTCDay() === 6) d.setUTCDate(d.getUTCDate() + 1);
+    if (d.toISOString().slice(0, 10) > today) left++;
+  }
+  return { left, amount: left * monthly };
+};
+const longTermSplit = (s, st, today) => {
+  const pend = pendingDeployment(st.deployMonthly, today);
+  const pending = Math.min(pend.amount, Math.max(0, s.safe - s.bonds));
+  return { left: pend.left, pending, invested: s.invested + pending, safe: s.safe - pending, total: s.invested + s.safe };
+};
 const BUCKET = { invested: "#2F6B4F", safe: "#2C5DA8", car: "#A8740A", emergency: "#B23A2B" };
 const cashAt = (data, date) => {
   const hist = data.cash && data.cash.history || {};
@@ -656,7 +691,6 @@ const cashAt = (data, date) => {
 const splitBuckets = (data, row, c) => {
   let invested = 0, bonds = 0;
   for (const e of data.etfs) {
-    if (e.archived) continue;
     const v = row && row.per[e.id] ? row.per[e.id].value : null;
     if (v == null) continue;
     if (/vanguard/i.test(`${e.ticker} ${e.name}`)) bonds += v;
@@ -800,11 +834,12 @@ function TabResum({ data, rows, persist, flash }) {
     { k: "Cotxe", v: s.car, color: BUCKET.car, sub: `${pctPlain(s.car / st.carTarget, 0)} dels ${eur(st.carTarget, 0)} de l'objectiu` },
     { k: "Emerg\xE8ncia", v: s.emergency, color: BUCKET.emergency, sub: "No es toca" }
   ];
-  const long = s.invested + s.safe;
-  const safeShare = long > 0 ? s.safe / long : null;
+  const lt = longTermSplit(s, st, todayISO());
+  const long = lt.total;
+  const safeShare = long > 0 ? lt.safe / long : null;
   const bandOn = todayISO() >= st.bandFrom;
   const target = st.safeTarget / 100;
-  const move = safeShare == null ? 0 : s.safe - target * long;
+  const move = safeShare == null ? 0 : lt.safe - target * long;
   const fid = data.etfs.find((e) => !e.archived && /fidelity|msci\s*world/i.test(`${e.ticker} ${e.name}`));
   const lastRow = [...rows].reverse().find((r) => r.total != null);
   const fidPer = fid && lastRow && lastRow.per[fid.id];
@@ -842,9 +877,10 @@ function TabResum({ data, rows, persist, flash }) {
       Card,
       { style: advice && advice.color === T.amber ? { borderColor: T.amber } : void 0 },
       h(SectionTitle, { aside: `objectiu ${100 - st.safeTarget}/${st.safeTarget}` }, "Llarg termini"),
-      h("div", { style: { display: "flex", gap: 18 } }, h(Stat, { label: "Invertit", value: pctPlain(1 - safeShare, 1), sub: eur(s.invested, 0), big: true }), h(Stat, { label: "Segur", value: pctPlain(safeShare, 1), sub: eur(s.safe, 0), big: true })),
+      h("div", { style: { display: "flex", gap: 18 } }, h(Stat, { label: "Invertit", value: pctPlain(1 - safeShare, 1), sub: eur(lt.invested, 0), big: true }), h(Stat, { label: "Segur", value: pctPlain(safeShare, 1), sub: eur(lt.safe, 0), big: true })),
       h(BandGauge, { share: safeShare, s: st }),
       h("div", { style: { fontSize: 12, color: T.faint, display: "flex", gap: 14, flexWrap: "wrap" } }, h("span", null, h("span", { style: { display: "inline-block", width: 14, height: 8, background: `${BUCKET.safe}38`, marginRight: 5 } }), `banda ${st.bandLow}-${st.bandHigh} %`), h("span", null, h("span", { style: { display: "inline-block", width: 12, borderTop: `1.5px dashed ${T.muted}`, marginRight: 5, verticalAlign: "middle" } }), `objectiu ${st.safeTarget} %`)),
+      lt.pending > 0 && note(`Compta com a invertits els ${eur(lt.pending, 0)} que encara han d'anar al fons (${lt.left} ${lt.left === 1 ? "aportaci\xF3" : "aportacions"} del pla), igual que el bot. Avui, sense comptar-los: ${pctPlain(s.invested / long, 1)} invertit i ${pctPlain(s.safe / long, 1)} segur.`, T.muted),
       advice && note(advice.text, advice.color === T.amber ? T.text : T.muted),
       !bandOn && note(`La banda s'aplica a partir del ${longDate(st.bandFrom)}. Fins llavors, aix\xF2 \xE9s nom\xE9s informatiu.`)
     ),
@@ -868,13 +904,13 @@ function TabResum({ data, rows, persist, flash }) {
 function GoalsCard({ data, persist, flash }) {
   const st = settingsOf(data);
   const ob = data.products.find((p) => /openbank/i.test(p.name)) || data.products[0];
-  const [f, setF] = useState({ car: cashText(st.carTarget), target: String(st.safeTarget), lo: String(st.bandLow), hi: String(st.bandHigh), from: st.bandFrom, rate: ob ? cashText(ob.rate) : "" });
+  const [f, setF] = useState({ car: cashText(st.carTarget), target: String(st.safeTarget), lo: String(st.bandLow), hi: String(st.bandHigh), from: st.bandFrom, dep: cashText(st.deployMonthly), rate: ob ? cashText(ob.rate) : "" });
   const set = (k) => (v) => setF({ ...f, [k]: v });
   const save = () => {
-    const car = parseMoney(f.car), tg = parseQty(f.target), lo = parseQty(f.lo), hi = parseQty(f.hi), rate = parseQty(f.rate);
-    if (!(car > 0) || !(lo >= 0 && lo < tg && tg < hi && hi <= 100) || !ISO_DAY.test(f.from)) return flash("Revisa els valors: la banda ha d'envoltar l'objectiu");
+    const car = parseMoney(f.car), tg = parseQty(f.target), lo = parseQty(f.lo), hi = parseQty(f.hi), rate = parseQty(f.rate), dep = f.dep.trim() ? parseMoney(f.dep) : 0;
+    if (!(car > 0) || !(dep >= 0) || !(lo >= 0 && lo < tg && tg < hi && hi <= 100) || !ISO_DAY.test(f.from)) return flash("Revisa els valors: imports positius i la banda al voltant de l'objectiu");
     const products = ob && rate != null ? data.products.map((p) => p.id === ob.id ? { ...p, rate } : p) : data.products;
-    persist({ ...data, products, settings: { carTarget: car, safeTarget: tg, bandLow: lo, bandHigh: hi, bandFrom: f.from } });
+    persist({ ...data, products, settings: { ...data.settings, deployMonthly: dep, carTarget: car, safeTarget: tg, bandLow: lo, bandHigh: hi, bandFrom: f.from } });
     flash("Objectius desats");
   };
   return h(
@@ -888,6 +924,7 @@ function GoalsCard({ data, persist, flash }) {
       h(Field, { label: "Tipus d'Openbank", value: f.rate, onChange: set("rate"), suffix: "%" }),
       h(Field, { label: "Part segura objectiu", value: f.target, onChange: set("target"), suffix: "%" }),
       h(Field, { label: "Banda s'aplica des de", value: f.from, onChange: set("from"), mono: false, type: "date" }),
+      h(Field, { label: "Desplegament mensual", value: f.dep, onChange: set("dep"), suffix: "\u20AC" }),
       h(Field, { label: "Banda, m\xEDnim", value: f.lo, onChange: set("lo"), suffix: "%" }),
       h(Field, { label: "Banda, m\xE0xim", value: f.hi, onChange: set("hi"), suffix: "%" })
     ),
@@ -1063,8 +1100,8 @@ function App() {
     const withVal = rows.filter((r) => r.total != null);
     return withVal.length > 1 ? withVal[withVal.length - 2] : null;
   })();
-  const dayDelta = lastRow && prevRow ? lastRow.total - prevRow.total - lastRow.flow : null;
-  const dayPct = lastRow && prevRow && prevRow.total > 0 ? (lastRow.total - lastRow.flow) / prevRow.total - 1 : null;
+  const dayDelta = lastRow && prevRow ? lastRow.total - prevRow.total - lastRow.ext : null;
+  const dayPct = lastRow && prevRow && prevRow.total > 0 ? (lastRow.total - lastRow.ext) / prevRow.total - 1 : null;
   const backup = backupStatus(data);
   const TABS = [
     { id: "resum", label: "Resum", icon: "\u25CE" },
@@ -1157,51 +1194,92 @@ function TabRegistre({ data, rows, etfs, persist, flash }) {
   const [flows, setFlows] = useState({});
   const [openFlow, setOpenFlow] = useState({});
   const [adding, setAdding] = useState(false);
+  const [dirty, setDirty] = useState({});
+  const touch = (id) => setDirty((d) => ({ ...d, [id]: true }));
+  // La data segueix el dia d'avui si l'app queda oberta de nit i no hi ha res a mig escriure.
+  const autoDay = useRef(todayISO());
+  const [today, setToday] = useState(todayISO());
   useEffect(() => {
-    var _a, _b;
-    const snap = data.snapshots[date];
+    const check = () => setToday(todayISO());
+    const timer = setInterval(check, 3e4);
+    document.addEventListener("visibilitychange", check);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", check);
+    };
+  }, []);
+  useEffect(() => {
+    if (autoDay.current === today) return;
+    if (date === autoDay.current && !Object.keys(dirty).length) setDate(today);
+    autoDay.current = today;
+  }, [today]);
+  const shownDate = useRef(null);
+  const snapKey = JSON.stringify(data.snapshots[date] || null);
+  // Si arriben dades noves (sincronitzaci\xF3), es refresquen els camps que no has tocat.
+  useEffect(() => {
+    const keep = shownDate.current === date ? dirty : {};
+    if (shownDate.current !== date) setDirty({});
+    shownDate.current = date;
+    const snap = data.snapshots[date] || {};
     const nv = {}, nf2 = {}, of = {};
     for (const e of etfs) {
-      if (((_a = snap == null ? void 0 : snap.values) == null ? void 0 : _a[e.id]) != null) nv[e.id] = String(snap.values[e.id]).replace(".", ",");
-      if ((_b = snap == null ? void 0 : snap.flows) == null ? void 0 : _b[e.id]) {
-        nf2[e.id] = String(snap.flows[e.id]).replace(".", ",");
+      if (keep[e.id]) {
+        nv[e.id] = vals[e.id];
+        nf2[e.id] = flows[e.id];
+        of[e.id] = openFlow[e.id];
+        continue;
+      }
+      const v = (snap.values || {})[e.id], f = (snap.flows || {})[e.id];
+      if (v != null) nv[e.id] = String(v).replace(".", ",");
+      if (f) {
+        nf2[e.id] = String(f).replace(".", ",");
         of[e.id] = true;
       }
     }
     setVals(nv);
     setFlows(nf2);
     setOpenFlow(of);
-  }, [date, data.etfs.length]);
+  }, [date, snapKey, etfs.length]);
+  // \xDAltim valor anterior a la data que s'edita.
   const lastKnown = useMemo(() => {
-    var _a;
     const m = {};
-    for (const r of rows) for (const e of etfs) if (((_a = r.per[e.id]) == null ? void 0 : _a.value) != null) m[e.id] = r.per[e.id].value;
+    for (const r of rows) {
+      if (r.date >= date) break;
+      for (const e of etfs) if (r.per[e.id] && r.per[e.id].value != null) m[e.id] = { value: r.per[e.id].value, date: r.date };
+    }
     return m;
-  }, [rows, etfs]);
+  }, [rows, etfs, date]);
   const save = () => {
     const values = {}, fl = {};
+    const old = data.snapshots[date] || {};
     for (const e of etfs) {
-      const v = parseMoney(vals[e.id]);
-      if (v != null) values[e.id] = v;
-      const f = parseMoney(flows[e.id]);
-      if (f != null && f !== 0) fl[e.id] = f;
+      const keepOld = !dirty[e.id];
+      const v = keepOld ? (old.values || {})[e.id] : parseMoney(vals[e.id]);
+      const f = keepOld ? (old.flows || {})[e.id] : parseMoney(flows[e.id]);
+      if (!keepOld && (hasVal(String(vals[e.id] || "").trim()) && v == null || hasVal(String(flows[e.id] || "").trim()) && f == null)) {
+        flash(`No entenc l'import de ${e.ticker}`);
+        return;
+      }
+      if (v != null && v !== "") values[e.id] = Number(v);
+      if (f != null && f !== "" && Number(f) !== 0) fl[e.id] = Number(f);
     }
     if (!Object.keys(values).length) {
       flash("Escriu com a m\xEDnim un valor");
       return;
     }
-    const old = data.snapshots[date] || {};
     const keepAuto = {};
     for (const [id, on] of Object.entries(old.auto || {})) if (on && old.values && old.values[id] === values[id]) keepAuto[id] = true;
     for (const [id, v] of Object.entries((old && old.values) || {})) if (!etfs.some((x) => x.id === id) && values[id] == null) values[id] = v;
+    for (const [id, v] of Object.entries(old.flows || {})) if (!etfs.some((x) => x.id === id)) fl[id] = v;
     const snap = { values, flows: fl, at: nowISO() };
     if (Object.keys(keepAuto).length) snap.auto = keepAuto;
     if (old.note) snap.note = old.note;
     const next = { ...data, snapshots: { ...data.snapshots, [date]: snap } };
+    setDirty({});
     persist(next);
     flash(`Registre de ${shortDate(date)} desat`);
   };
-  const isToday = date === todayISO();
+  const isToday = date === today;
   const already = !!data.snapshots[date];
   if (!etfs.length && !adding) {
     return /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(
@@ -1212,7 +1290,7 @@ function TabRegistre({ data, rows, etfs, persist, flash }) {
       }
     ));
   }
-  return /* @__PURE__ */ React.createElement(React.Fragment, null, adding && /* @__PURE__ */ React.createElement(AddEtfForm, { data, persist, flash, onDone: () => setAdding(false) }), /* @__PURE__ */ React.createElement(Card, { style: { padding: 0, overflow: "hidden" } }, /* @__PURE__ */ React.createElement("div", { style: { padding: "12px 14px", borderBottom: `1px solid ${T.line}`, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 } }, /* @__PURE__ */ React.createElement("div", { style: { fontSize: 13, color: T.muted, textTransform: "none" } }, already ? "Editant registre" : "Nou registre"), /* @__PURE__ */ React.createElement(
+  return /* @__PURE__ */ React.createElement(React.Fragment, null, adding && /* @__PURE__ */ React.createElement(AddEtfForm, { data, persist, flash, onDone: () => setAdding(false) }), /* @__PURE__ */ React.createElement(Card, { style: { padding: 0, overflow: "hidden" } }, /* @__PURE__ */ React.createElement("div", { style: { padding: "12px 14px", borderBottom: `1px solid ${T.line}`, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 } }, /* @__PURE__ */ React.createElement("div", { style: { fontSize: 13, color: T.muted, textTransform: "none" } }, already ? "Editant registre" : "Nou registre", !isToday && h("div", { style: { color: T.amber, fontWeight: 600, marginTop: 2 } }, `Del ${shortDate(date)}, no d'avui`)), /* @__PURE__ */ React.createElement(
     "input",
     {
       type: "date",
@@ -1231,7 +1309,8 @@ function TabRegistre({ data, rows, etfs, persist, flash }) {
     }
   )), /* @__PURE__ */ React.createElement("div", { style: { padding: 14, display: "flex", flexDirection: "column", gap: 16 } }, etfs.map((e, i) => {
     const color = e.color || SERIES_COLORS[i % SERIES_COLORS.length];
-    const prev = lastKnown[e.id];
+    const prevRec = lastKnown[e.id];
+    const prev = prevRec ? prevRec.value : null;
     const cur = parseMoney(vals[e.id]);
     const f = parseMoney(flows[e.id]) || 0;
     const byBot = !!(data.snapshots[date] && data.snapshots[date].auto && data.snapshots[date].auto[e.id]);
@@ -1239,25 +1318,32 @@ function TabRegistre({ data, rows, etfs, persist, flash }) {
     return /* @__PURE__ */ React.createElement("div", { key: e.id }, /* @__PURE__ */ React.createElement("div", { style: { display: "flex", alignItems: "center", gap: 8, marginBottom: 7 } }, /* @__PURE__ */ React.createElement("span", { style: { width: 8, height: 8, borderRadius: 3, background: color } }), /* @__PURE__ */ React.createElement("span", { style: { fontWeight: 700, fontSize: 15, letterSpacing: ".01em" } }, e.ticker), /* @__PURE__ */ React.createElement("span", { style: { color: T.faint, fontSize: 12, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, e.name), byBot && h("span", { style: { marginLeft: "auto", fontSize: 10.5, fontWeight: 600, color: T.gain, background: `${T.gain}18`, borderRadius: 6, padding: "2px 7px", flexShrink: 0 } }, "calculat pel bot")), /* @__PURE__ */ React.createElement(
       Field,
       {
-        label: prev != null ? `Valor \xB7 ahir ${eur(prev)}` : "Valor d'avui",
+        label: prev != null ? `Valor \xB7 el ${shortDate(prevRec.date)}: ${eur(prev)}` : "Valor d'avui",
         value: vals[e.id] || "",
         placeholder: prev != null ? nf(2).format(prev) : "0,00",
-        onChange: (v) => setVals({ ...vals, [e.id]: v }),
+        onChange: (v) => {
+          touch(e.id);
+          setVals({ ...vals, [e.id]: v });
+        },
         suffix: "\u20AC"
       }
-    ), diff != null && /* @__PURE__ */ React.createElement("div", { style: { fontFamily: FONT_NUM, fontSize: 12.5, color: diff >= 0 ? T.gain : T.loss, marginTop: 5 } }, eurSigned(diff), " respecte a l'\xFAltim registre", f !== 0 ? " (sense comptar el moviment)" : ""), openFlow[e.id] ? /* @__PURE__ */ React.createElement("div", { style: { marginTop: 10, paddingLeft: 10, borderLeft: `2px solid ${T.amber}55` } }, /* @__PURE__ */ React.createElement(
+    ), diff != null && /* @__PURE__ */ React.createElement("div", { style: { fontFamily: FONT_NUM, fontSize: 12.5, color: diff >= 0 ? T.gain : T.loss, marginTop: 5 } }, eurSigned(diff), " respecte al registre anterior", f !== 0 ? " (sense comptar el moviment)" : ""), openFlow[e.id] ? /* @__PURE__ */ React.createElement("div", { style: { marginTop: 10, paddingLeft: 10, borderLeft: `2px solid ${T.amber}55` } }, /* @__PURE__ */ React.createElement(
       Field,
       {
         label: "Diners posats o retirats avui",
         value: flows[e.id] || "",
         placeholder: "500  \xB7  -200 si retires",
-        onChange: (v) => setFlows({ ...flows, [e.id]: v }),
+        onChange: (v) => {
+          touch(e.id);
+          setFlows({ ...flows, [e.id]: v });
+        },
         suffix: "\u20AC"
       }
     ), /* @__PURE__ */ React.createElement(
       "button",
       {
         onClick: () => {
+          touch(e.id);
           setOpenFlow({ ...openFlow, [e.id]: false });
           setFlows({ ...flows, [e.id]: "" });
         },
@@ -1276,7 +1362,7 @@ function TabRegistre({ data, rows, etfs, persist, flash }) {
     const validRows = rows.filter((r) => r.total != null);
     const withDelta = validRows.map((r, i) => ({
       ...r,
-      delta: i > 0 ? r.total - validRows[i - 1].total - r.flow : null
+      delta: i > 0 ? r.total - validRows[i - 1].total - r.ext : null
     }));
     return [...withDelta].reverse().map((r) => /* @__PURE__ */ React.createElement("div", { key: r.date, style: { display: "grid", gridTemplateColumns: "1fr auto auto", gap: "2px 12px", padding: "7px 0", borderBottom: `1px solid ${T.line}55`, fontSize: 13, alignItems: "center" } }, /* @__PURE__ */ React.createElement("span", { style: { color: T.muted, fontFamily: FONT_NUM } }, shortDate(r.date)), /* @__PURE__ */ React.createElement("span", { style: { textAlign: "right" } }, /* @__PURE__ */ React.createElement("div", { style: { fontFamily: FONT_NUM } }, eur(r.total)), r.flow ? /* @__PURE__ */ React.createElement("div", { style: { fontFamily: FONT_NUM, fontSize: 10.5, color: T.amber } }, eurSigned(r.flow, 0)) : null), /* @__PURE__ */ React.createElement("span", { style: { fontFamily: FONT_NUM, textAlign: "right", color: r.delta == null ? T.faint : r.delta >= 0 ? T.gain : T.loss } }, r.delta == null ? "\u2014" : eurSigned(r.delta))));
   })())));
@@ -1302,7 +1388,7 @@ function AddEtfForm({ data, persist, flash, onDone }) {
     }
     const id = uid();
     const color = SERIES_COLORS[data.etfs.length % SERIES_COLORS.length];
-    const etf = { id, ticker: ticker.trim().toUpperCase(), name: name.trim() || ticker.trim().toUpperCase(), color, archived: false };
+    const etf = { id, ticker: ticker.trim().toUpperCase(), name: name.trim() || ticker.trim().toUpperCase(), color, archived: false, ...inv != null && inv !== v ? { prior: true } : {} };
     const snap = data.snapshots[date] || { values: {}, flows: {} };
     const next = {
       ...data,
@@ -1364,7 +1450,7 @@ function TabCartera({ data, rows, etfs }) {
   const allTimeDays = (last.t - firstValid.t) / DAY;
   const allTimeTwrAnn = annualize(allTimeTwr, allTimeDays);
   const pf = filtered.filter((r) => r.total != null);
-  const periodGain = pf.length > 1 ? pf[pf.length - 1].total - pf[0].total - pf.slice(1).reduce((s, r) => s + (r.flow || 0), 0) : 0;
+  const periodGain = pf.length > 1 ? pf[pf.length - 1].total - pf[0].total - pf.slice(1).reduce((s, r) => s + (r.ext || 0), 0) : 0;
   const periodTwr = pf.length > 1 ? twrBetween(pf[0].idx, pf[pf.length - 1].idx) : null;
   const periodDays = pf.length > 1 ? (pf[pf.length - 1].t - pf[0].t) / DAY : 0;
   const periodTwrAnn = annualize(periodTwr, periodDays);
@@ -1515,46 +1601,10 @@ function SimChart({ rows, sim, productName }) {
     return /* @__PURE__ */ React.createElement("div", { style: { background: T.surface, border: `1px solid ${T.line}`, borderRadius: 3, padding: "9px 11px", fontFamily: FONT_UI, fontSize: 12, boxShadow: "0 4px 16px rgba(21,34,51,.12)" } }, /* @__PURE__ */ React.createElement("div", { style: { color: T.muted, marginBottom: 5 } }, longDate(label)), /* @__PURE__ */ React.createElement(Row, { k: "ETF", v: eur(d.etf), c: T.text }), /* @__PURE__ */ React.createElement(Row, { k: productName, v: eur(d.fix), c: T.amber }), /* @__PURE__ */ React.createElement(Row, { k: "Difer\xE8ncia", v: eurSigned(d.etf - d.fix), c: d.etf - d.fix >= 0 ? T.gain : T.loss }));
   } }), /* @__PURE__ */ React.createElement(Line, { dataKey: "fix", stroke: T.amber, strokeWidth: 1.8, strokeDasharray: "5 3", dot: false, isAnimationActive: false }), /* @__PURE__ */ React.createElement(Line, { dataKey: "etf", stroke: T.text, strokeWidth: 2.3, dot: false, isAnimationActive: false })));
 }
-function EtfConfig({ e, data, persist, flash, onDone }) {
-  const [shares, setShares] = useState(qtyText(e.shares));
-  const [yahoo, setYahoo] = useState(e.yahoo || "");
-  const [amount, setAmount] = useState(e.plan ? cashText(e.plan.amount) : "");
-  const [day, setDay] = useState(e.plan ? String(e.plan.day) : "2");
-  const save = () => {
-    const sh = parseQty(shares);
-    const am = parseMoney(amount);
-    const dd = parseInt(day, 10);
-    if (shares.trim() && (sh == null || sh < 0)) return flash("Participacions no v\xE0lides");
-    if (amount.trim() && (am == null || am < 0 || !(dd >= 1 && dd <= 28))) return flash("Pla: import i dia (1-28)");
-    const next = { ...e, yahoo: yahoo.trim().toUpperCase() || void 0, plan: am ? { amount: am, day: dd } : void 0 };
-    if ((sh || null) !== (Number(e.shares) || null)) {
-      next.shares = sh || void 0;
-      next.sharesAt = nowISO();
-    }
-    persist({ ...data, etfs: data.etfs.map((x) => x.id === e.id ? next : x) });
-    flash(`${e.ticker} desat`);
-    onDone();
-  };
-  return h(
-    "div",
-    { style: { display: "flex", flexDirection: "column", gap: 10, padding: "10px 0 14px" } },
-    h(Field, { label: "Participacions que tens (a Trade Republic)", value: shares, onChange: setShares, placeholder: "les que diu Trade Republic" }),
-    h(Field, { label: "S\xEDmbol de Yahoo", value: yahoo, onChange: setYahoo, placeholder: guessYahoo(e) || "p. ex. IWDA.AS", mono: false }),
-    h(
-      "div",
-      { style: { display: "flex", gap: 8 } },
-      h("div", { style: { flex: 2 } }, h(Field, { label: "Pla mensual", value: amount, onChange: setAmount, placeholder: "0", suffix: "€" })),
-      h("div", { style: { flex: 1 } }, h(Field, { label: "Dia", value: day, onChange: setDay, placeholder: "2" }))
-    ),
-    h("div", { style: { fontSize: 11.5, color: T.faint, lineHeight: 1.5 } }, "El bot calcula participacions \xD7 preu del vespre (ETF) o \xD7 l'\xFAltim valor liquidatiu (fons Fidelity). Sense participacions no escriu res. Despr\xE9s de cada pla mensual, actualitza aqu\xED les participacions que diu Trade Republic: fins que no ho facis, el bot no escriu aquell ETF. El s\xEDmbol de Yahoo del fons Fidelity no cal posar-lo."),
-    h("div", { style: { display: "flex", gap: 10 } }, h(Btn, { onClick: save, style: { flex: 1 } }, "Desar"), h(Btn, { kind: "ghost", onClick: onDone }, "Tancar"))
-  );
-}
 function TabAjustos({ data, rows, persist, flash, sync, setSync, persistent, syncNow, writeLocal }) {
   const [importing, setImporting] = useState(false);
   const [raw, setRaw] = useState("");
   const [showRaw, setShowRaw] = useState(false);
-  const [editing, setEditing] = useState(null);
   const [backups, setBackups] = useState(listAutoBackups);
   const rawRef = useRef(null);
   const fileRef = useRef(null);
@@ -1562,7 +1612,8 @@ function TabAjustos({ data, rows, persist, flash, sync, setSync, persistent, syn
   const note = (t, color) => h("div", { style: { fontSize: 12, color: color || T.faint, marginTop: 10, lineHeight: 1.5 } }, t);
   const stamp = () => nowISO();
   const toggleArchive = (id) => {
-    persist({ ...data, etfs: data.etfs.map((e) => e.id === id ? { ...e, archived: !e.archived } : e) });
+    const lastDate = Object.keys(data.snapshots).sort().pop() || todayISO();
+    persist({ ...data, etfs: data.etfs.map((e) => e.id === id ? { ...e, archived: !e.archived, archivedAt: e.archived ? void 0 : lastDate } : e) });
   };
   const deleteEtf = (e) => {
     autoBackup(data, `Abans d'esborrar ${e.ticker}`);
@@ -1698,34 +1749,16 @@ function TabAjustos({ data, rows, persist, flash, sync, setSync, persistent, syn
             "div",
             { style: { flex: 1, minWidth: 0 } },
             h("div", { style: { display: "flex", alignItems: "baseline", gap: 8 } }, h("span", { style: { fontSize: 16, fontWeight: 600, opacity: e.archived ? 0.45 : 1 } }, e.ticker), h("span", { style: { fontSize: 13, color: T.faint, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, e.archived ? "venut" : e.name)),
-            !e.archived && h("div", { style: { fontSize: 13, color: yahooOf(e) ? T.muted : T.amber, marginTop: 2, lineHeight: 1.4 } }, autoPlanText(e)),
             h(
               "div",
               { style: { display: "flex", gap: 8, marginTop: 9 } },
-              !e.archived && h(Btn, { small: true, kind: editing === e.id ? "primary" : "flat", onClick: () => setEditing(editing === e.id ? null : e.id) }, "Configurar"),
               h(Btn, { small: true, kind: "ghost", onClick: () => toggleArchive(e.id) }, e.archived ? "Reactivar" : "Marcar venut"),
               h(ConfirmBtn, { onConfirm: () => deleteEtf(e), label: "Segur?", style: { marginLeft: "auto" } }, "Esborrar")
             )
           )
-        ),
-        editing === e.id && h(EtfConfig, { e, data, persist, flash, onDone: () => setEditing(null) })
+        )
       )),
-      note("Si vens una posici\xF3, marca-la com a venuda: l'historial i el guany es conserven. Esborrar-la elimina tamb\xE9 tots els seus valors (es pot desfer just despr\xE9s).")
-    ),
-    h(
-      Card,
-      { style: data.autoRecord ? { borderColor: `${T.gain}66` } : void 0 },
-      h(
-        "div",
-        { style: { display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10 } },
-        h("div", null, h("div", { style: { fontFamily: FONT_DISPLAY, fontSize: 19, fontWeight: 600 } }, "Registre autom\xE0tic del bot"), h("div", { style: { fontSize: 11.5, color: data.autoRecord ? T.gain : T.faint, marginTop: 2 } }, data.autoRecord ? "Activat \xB7 cada dia de mercat a les 23:05" : "Desactivat")),
-        h(Btn, { small: true, kind: data.autoRecord ? "ghost" : "primary", onClick: () => {
-          persist({ ...data, autoRecord: !data.autoRecord });
-          flash(data.autoRecord ? "Registre autom\xE0tic desactivat" : "Registre autom\xE0tic activat");
-        } }, data.autoRecord ? "Desactivar" : "Activar")
-      ),
-      note("A les 23:05 el bot escriu participacions \xD7 preu, mai estimacions. Si falta alguna dada, no escriu aquell ETF i t'avisa. Mai toca un valor que ja hagis escrit, i el que escrius tu sempre mana. A l'app el veur\xE0s marcat com a \xABbot\xBB."),
-      !sync.enabled && note("Cal tenir activada la sincronitzaci\xF3 amb el Worker (m\xE9s avall).", T.amber)
+      note("Si vens una posici\xF3, registra primer el valor de venda i despr\xE9s marca-la com a venuda: surt del valor de la cartera, i l'historial i el guany es conserven. Esborrar-la elimina tamb\xE9 tots els seus valors (es pot desfer just despr\xE9s).")
     ),
     h(
       Card,
@@ -1808,7 +1841,7 @@ function TabAjustos({ data, rows, persist, flash, sync, setSync, persistent, syn
       h(ConfirmBtn, { small: false, onConfirm: wipe, label: "Segur? Toca per esborrar-ho tot", style: { width: "100%" } }, "Esborrar tots els ETF i registres"),
       note("Abans fa una c\xF2pia autom\xE0tica i atura la sincronitzaci\xF3, perqu\xE8 no s'esborri tamb\xE9 al Worker. El cash del Resum es conserva.")
     ),
-    h("div", { style: { textAlign: "center", color: T.faint, fontSize: 11, padding: "6px 0 10px", fontFamily: FONT_NUM } }, "seguiment-etf \xB7 v1.5")
+    h("div", { style: { textAlign: "center", color: T.faint, fontSize: 11, padding: "6px 0 10px", fontFamily: FONT_NUM } }, "seguiment-etf \xB7 v1.6")
   );
 }
 function SyncCard({ sync, setSync, data, flash, syncNow, writeLocal }) {
@@ -1854,7 +1887,7 @@ function SyncCard({ sync, setSync, data, flash, syncNow, writeLocal }) {
     open && h(
       "div",
       { style: { marginTop: 14, display: "flex", flexDirection: "column", gap: 12 } },
-      h("div", { style: { fontSize: 12.5, color: T.faint, lineHeight: 1.5 } }, "L'app envia els canvis al Worker i, quan l'obres, baixa el que hi hagi de nou (per exemple, el registre autom\xE0tic del bot). Si hi ha canvis als dos llocs, els fusiona: no es perd res."),
+      h("div", { style: { fontSize: 12.5, color: T.faint, lineHeight: 1.5 } }, "L'app envia els canvis al Worker i, quan l'obres, baixa el que hi hagi de nou. Si hi ha canvis als dos llocs, els fusiona: no es perd res."),
       h(Field, { label: "URL de l'endpoint", value: url, onChange: setUrl, placeholder: "https://ff-agent.xxx.workers.dev/tracker", mono: false }),
       h(Field, { label: "Token de sincronitzaci\xF3", value: token, onChange: setToken, placeholder: "el de SYNC_TOKEN al Worker", mono: false }),
       h(
