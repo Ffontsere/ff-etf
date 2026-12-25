@@ -83,7 +83,7 @@ t('carrega i totes les pestanyes es mostren sense errors de consola', async () =
 });
 
 t('resum: banda 70/30 calculada amb invertit + segur', async () => {
-  const { page } = await open({ ...FAKE, settings: { deployMonthly: 0 } }); // sense desplegament pendent
+  const { page } = await open({ ...FAKE, settings: { planMonthly: 0, deployMonthly: 0 } }, { clock: '2027-11-10T12:00:00Z' }); // la banda ja s'aplica
   // Segur = Openbank − emergència − cotxe + Trade Republic + Vanguard = 30000−6000−15000+2000+9100 = 20.100
   // 20.100 / (63.000 + 20.100) = 24,2 % → per sota de la banda 25–35 %; per tornar al 30 %: 0,3·83.100 − 20.100 = 4.830
   const body = await page.innerText('body');
@@ -142,10 +142,46 @@ const dia = (n = 0) => new Date(Date.now() + n * 864e5).toISOString().slice(0, 1
 const camp = (page, i) => page.locator('main input[inputmode=decimal]').nth(i);
 const desa = (page) => page.getByRole('button', { name: /Desar registre|Actualitzar registre/ }).click();
 
-t('resum: el desplegament pendent compta com a invertit', async () => {
+t('resum: destaca la situació real i deixa el pla com a informació, sense consells abans de la banda', async () => {
   const { page } = await open(FAKE, { clock: '2027-01-11T12:00:00Z' });
-  assert.match(await page.innerText('body'), /Compta com a invertits els 6\.750\s*€.*9 aportacions/);
+  const body = await page.innerText('body');
+  assert.match(body, /Llarg termini, avui/);
+  assert.match(body, /24,2\s*%/); // real: 20.100 / 83.100
+  assert.match(body, /Si segueixes el pla: .*12 aportacions de 1\.300\s*€ que queden, 15\.600\s*€ en total \(9\.000\s*€ del cash que ja tens i 6\.600\s*€ d'estalvi nou\).*88\s*% invertit i un 12\s*% segur/); // 11.100 / 89.700
+  assert.doesNotMatch(body, /caldria/);
   await page.close();
+});
+
+t('resum: seguiment del pla, i corregir un mes a mà es desa', async () => {
+  const d = structuredClone(FAKE);
+  d.snapshots['2026-11-03'] = { values: { f: 64250, v: 9100 }, flows: { f: 1250 } };
+  const { page, stored } = await open(d, { clock: '2026-12-25T12:00:00Z' });
+  assert.match(await page.innerText('body'), /Pla: 1 de 12 aportacions fetes[\s\S]*No consta al Registre: desembre/);
+  await page.getByRole('button', { name: 'Corregir' }).click();
+  await page.getByRole('button', { name: /desembre.*no consta/ }).click();
+  await page.getByText('Pla: 2 de 12').waitFor();
+  assert.deepEqual((await stored()).settings.planDone, { '2026-12': true });
+  await page.getByRole('button', { name: /desembre.*feta/ }).click();
+  await page.getByText('Pla: 1 de 12').waitFor();
+  assert.deepEqual((await stored()).settings.planDone, {});
+  await page.close();
+});
+
+t('avisos: cash endarrerit després d\'una aportació i aportació que falta apuntar', async () => {
+  const d = structuredClone(FAKE);
+  d.snapshots['2026-11-03'] = { values: { f: 64250, v: 9100 }, flows: { f: 1250 } };
+  const { page, tab } = await open(d, { clock: '2026-12-25T12:00:00Z' });
+  assert.match(await page.innerText('body'), /Actualitza el cash\. Des del 01\/11 has posat 1\.250\s*€/);
+  await tab('Registre');
+  await camp(page, 0).fill('64.500');
+  assert.doesNotMatch(await page.innerText('body'), /Has posat diners\?/);
+  await camp(page, 0).fill('72.000');
+  assert.match(await page.innerText('body'), /Has posat diners\? Apunta-ho com a moviment; si no, sortirà com a guany/);
+  await page.close();
+  d.cash.history['2026-11-03'] = { openbank: 28750, tr: 2000, car: 15000, emergency: 6000 };
+  const b = await open(d, { clock: '2026-12-25T12:00:00Z' });
+  assert.doesNotMatch(await b.page.innerText('body'), /Actualitza el cash\./);
+  await b.page.close();
 });
 
 t('registre: les dades que arriben del Worker refresquen el formulari i no es perden en desar', async () => {
@@ -187,6 +223,7 @@ t('registre: compara amb el dia anterior, no amb el mateix dia', async () => {
   d.snapshots[dia()] = { values: { f: 63500, v: 9200 }, flows: {} };
   const { page, tab } = await open(d);
   await tab('Registre');
+  await page.waitForFunction(() => document.querySelector('main input[inputmode=decimal]')?.value === '63500'); // els camps s'omplen just després d'obrir la pestanya
   const txt = await page.innerText('main');
   assert.match(txt, /el 01\/11: 63\.000,00/);
   assert.match(txt, /\+500,00\s*€ respecte al registre anterior/);
@@ -234,12 +271,18 @@ t('afegir un ETF amb guany previ no crea un guany fals del dia', async () => {
   await page.close();
 });
 
-t('objectius: es desa el desplegament mensual', async () => {
+t('objectius: es desa el pla mensual i la part que surt del cash', async () => {
   const { page, tab, stored } = await open();
   await tab('Ajustos');
-  await page.getByLabel('Desplegament mensual').fill('800');
+  assert.equal(await page.getByLabel('Aportació al Fidelity, al mes').inputValue(), '1300');
+  await page.getByLabel('Aportació al Fidelity, al mes').fill('1.400');
+  await page.getByLabel("D'aquesta, del cash que ja tens").fill('1.500');
   await page.getByRole('button', { name: 'Desar els objectius' }).click();
-  assert.equal((await stored()).settings.deployMonthly, 800);
+  assert.equal((await stored()).settings?.planMonthly, undefined, 'més cash que aportació: no es desa');
+  await page.getByLabel("D'aquesta, del cash que ja tens").fill('800');
+  await page.getByRole('button', { name: 'Desar els objectius' }).click();
+  const st = (await stored()).settings;
+  assert.deepEqual([st.planMonthly, st.deployMonthly], [1400, 800]);
   await page.close();
 });
 
@@ -338,4 +381,23 @@ t('Worker de l\'adreça pròpia: només serveix l\'app, amb capçaleres de segur
     assert.equal((await get('/', { method: 'POST' })).status, 405);
     assert.deepEqual(demanats, ['https://ffontsere.github.io/ff-etf/', 'https://ffontsere.github.io/ff-etf/lib/react-18.3.1.js']);
   } finally { globalThis.fetch = real; }
+});
+
+t('cartera: posat, valor i guany es veuen junts, en verd o en vermell', async () => {
+  const d = structuredClone(FAKE);
+  d.snapshots[dia(-1)] = { values: { f: 58000, v: 9000 }, flows: {} };
+  for (const [dades, mot] of [[FAKE, /Guanyes/], [d, /Perds/]]) {
+    const { page, errors, tab } = await open(dades);
+    await tab('Cartera');
+    const txt = await page.innerText('main');
+    assert.match(txt, /Hi has posat[\s\S]*Ara val/);
+    assert.match(txt, mot);
+    assert.doesNotMatch(txt, /Rendiment real/);
+    await page.getByRole('button', { name: '1M' }).click();
+    assert.match(await page.innerText('main'), /valia[\s\S]*Hi has posat des de llavors[\s\S]*Ara val/);
+    await tab('Comparar');
+    assert.match(await page.innerText('header'), /Hi has posat/);
+    assert.deepEqual(errors, []);
+    await page.close();
+  }
 });

@@ -236,8 +236,16 @@ function buildTimeline(data) {
         pendingFlow[e.id] = 0;
         last[e.id] = value2;
       } else if (f !== 0) {
-        pendingFlow[e.id] = (pendingFlow[e.id] || 0) + f;
-        if (last[e.id] != null) last[e.id] = last[e.id] + f;
+        if (last[e.id] != null) {
+          pendingFlow[e.id] = (pendingFlow[e.id] || 0) + f;
+          last[e.id] = last[e.id] + f;
+        } else if (f > 0) {
+          // Compra sense valor apuntat: fins al primer valor, val el que s'hi ha posat (si no, sortiria una pèrdua falsa).
+          last[e.id] = f;
+          lastExplicit[e.id] = f;
+          started[e.id] = true;
+          idx[e.id] = 100;
+        }
       }
       if (saleAt[e.id] && date >= saleAt[e.id] && last[e.id] != null) {
         f -= last[e.id];
@@ -281,6 +289,29 @@ function buildTimeline(data) {
 }
 const twrBetween = (a, b) => a && b && a > 0 ? b / a - 1 : null;
 const annualize = (r, days) => r == null || days < 25 ? null : Math.pow(1 + r, 365 / days) - 1;
+// Posat, valor i guany. "Tot" compara amb tots els diners posats; un període, amb el que hi havia el primer dia més el que s'hi ha afegit.
+function moneySummary(rows, allTime) {
+  const v = rows.filter((r) => r.total != null);
+  if (!v.length) return null;
+  const first = v[0], last = v[v.length - 1];
+  const after = v.slice(1);
+  const added = after.reduce((s, r) => s + r.ext, 0);
+  const put = allTime ? last.invested : first.total + added;
+  const gain = last.total - put;
+  // Guany que ja hi havia el dia que es va començar a registrar (i el dels ETF afegits amb guany previ).
+  const before = first.total - first.invested + after.reduce((s, r) => s + r.ext - r.flow, 0);
+  let acc = 0;
+  const series = v.map((r, i) => {
+    if (i) acc += r.ext;
+    return { date: r.date, put: allTime ? r.invested : first.total + acc, value: r.total, gain: r.total - (allTime ? r.invested : first.total + acc) };
+  });
+  return { put, value: last.total, gain, pct: put > 0 ? gain / put : null, start: first.total, startDate: first.date, added, before, since: gain - before, series };
+}
+// Per comparar amb un compte: es comença amb el que la cartera valia el primer dia registrat, no amb el que hi havies posat abans.
+const fairRows = (rows) => {
+  const i = rows.findIndex((r) => r.total != null);
+  return i < 0 ? [] : rows.slice(i).map((r, k) => ({ ...r, flow: k ? r.ext : r.total }));
+};
 function simulateFixed(rows, ratePct) {
   const r = ratePct / 100;
   let bal = 0, prevT = null;
@@ -429,6 +460,58 @@ function GainBandChart({ rows, height = 210 }) {
     }
   ), /* @__PURE__ */ React.createElement(Tooltip, { content: /* @__PURE__ */ React.createElement(BandTip, null) }), /* @__PURE__ */ React.createElement(Area, { dataKey: "base", stackId: "a", stroke: "none", fill: "transparent", isAnimationActive: false }), /* @__PURE__ */ React.createElement(Area, { dataKey: "guany", stackId: "a", stroke: "none", fill: T.gain, fillOpacity: 0.22, isAnimationActive: false }), /* @__PURE__ */ React.createElement(Area, { dataKey: "perdua", stackId: "a", stroke: "none", fill: T.loss, fillOpacity: 0.22, isAnimationActive: false }), /* @__PURE__ */ React.createElement(Line, { dataKey: "aportat", stroke: T.amber, strokeWidth: 1.6, strokeDasharray: "4 3", dot: false, isAnimationActive: false }), /* @__PURE__ */ React.createElement(Line, { dataKey: "valor", stroke: T.text, strokeWidth: 2.2, dot: false, isAnimationActive: false })));
 }
+function GainChart({ series, height = 190 }) {
+  if (series.length < 2) return h(MiniNote, { text: "Necessites com a m\xEDnim dos registres per dibuixar l'evoluci\xF3." });
+  const max = Math.max(0, ...series.map((d) => d.gain)), min = Math.min(0, ...series.map((d) => d.gain));
+  const raw = Math.max(max - min, 4) / 4, mag = Math.pow(10, Math.floor(Math.log10(raw)));
+  const step = [1, 2, 2.5, 5, 10].map((k) => k * mag).find((k) => k >= raw);
+  const lo = Math.floor(min / step), hi = Math.max(Math.ceil(max / step), lo + 1);
+  const ticks = Array.from({ length: hi - lo + 1 }, (_, i) => (lo + i) * step);
+  const zero = max - min > 0 ? max / (max - min) : 1;
+  const stops = (o) => [h("stop", { key: 1, offset: zero, stopColor: T.gain, stopOpacity: o }), h("stop", { key: 2, offset: zero, stopColor: T.loss, stopOpacity: o })];
+  return h(
+    ResponsiveContainer,
+    { width: "100%", height },
+    h(
+      AreaChart,
+      { data: series, margin: { top: 6, right: 4, left: -8, bottom: 0 } },
+      h("defs", null, h("linearGradient", { id: "gfill", x1: 0, y1: 0, x2: 0, y2: 1 }, stops(0.25)), h("linearGradient", { id: "gline", x1: 0, y1: 0, x2: 0, y2: 1 }, stops(1))),
+      h(CartesianGrid, { stroke: T.line, strokeDasharray: "2 4", vertical: false }),
+      h(XAxis, { dataKey: "date", tickFormatter: shortDate, tick: { fill: T.faint, fontSize: 11, fontFamily: FONT_NUM }, axisLine: false, tickLine: false, interval: "preserveStartEnd", minTickGap: 28 }),
+      h(YAxis, { domain: [ticks[0], ticks[ticks.length - 1]], ticks, interval: 0, tick: { fill: T.faint, fontSize: 11, fontFamily: FONT_NUM }, axisLine: false, tickLine: false, width: 52, tickFormatter: (v) => `${v > 0 ? "+" : ""}${nf(0).format(v)}` }),
+      h(Tooltip, { content: ({ active, payload, label }) => {
+        if (!active || !payload || !payload.length) return null;
+        const d = payload[0].payload;
+        return h("div", { style: { background: T.surface, border: `1px solid ${T.text}`, padding: "8px 10px", fontSize: 12.5, fontFamily: FONT_UI } }, h("div", { style: { color: T.muted, marginBottom: 4 } }, longDate(label)), h(Row, { k: "Posat", v: eur(d.put), c: T.text }), h(Row, { k: "Valor", v: eur(d.value), c: T.text }), h(Row, { k: d.gain >= 0 ? "Guany" : "P\xE8rdua", v: eurSigned(d.gain), c: d.gain >= 0 ? T.gain : T.loss }));
+      } }),
+      h(ReferenceLine, { y: 0, stroke: T.text, strokeWidth: 1.2 }),
+      h(Area, { type: "linear", dataKey: "gain", baseValue: 0, stroke: "url(#gline)", strokeWidth: 2.2, fill: "url(#gfill)", isAnimationActive: false })
+    )
+  );
+}
+function MoneyCard({ m, allTime }) {
+  const up = m.gain >= 0, c = up ? T.gain : T.loss;
+  const line = (label, value, strong) => h("div", { key: label, style: { display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 12, padding: "7px 0" } }, h("span", { style: { fontSize: 15, color: strong ? T.text : T.muted } }, label), h("span", { style: { fontFamily: FONT_DISPLAY, fontSize: 24, fontWeight: strong ? 600 : 500, color: T.text, whiteSpace: "nowrap" } }, value));
+  const small = (label, v) => h("div", { style: { display: "flex", justifyContent: "space-between", gap: 12, fontSize: 13, color: T.muted, marginTop: 6 } }, h("span", null, label), h("span", { style: { color: v >= 0 ? T.gain : T.loss, whiteSpace: "nowrap" } }, eurSigned(v)));
+  return h(
+    Card,
+    { style: { borderColor: c } },
+    allTime ? line("Hi has posat", eur(m.put)) : [line(`El ${shortDate(m.startDate)} valia`, eur(m.start)), line(m.added < 0 ? "N'has tret des de llavors" : "Hi has posat des de llavors", eur(Math.abs(m.added)))],
+    line("Ara val", eur(m.value), true),
+    h(
+      "div",
+      { style: { borderTop: `1.5px solid ${T.text}`, marginTop: 6, paddingTop: 10, display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 12, color: c } },
+      h("span", { style: { fontSize: 17, fontWeight: 600 } }, up ? "Guanyes" : "Perds"),
+      h("span", { style: { textAlign: "right" } }, h("span", { style: { fontFamily: FONT_DISPLAY, fontSize: 38, fontWeight: 600, lineHeight: 1, whiteSpace: "nowrap" } }, eurSigned(m.gain)), h("div", { style: { fontSize: 14, marginTop: 3 } }, `${pct(m.pct)} del que hi has posat`))
+    ),
+    allTime && Math.abs(m.before) >= 1 && h(
+      "div",
+      { style: { borderTop: `1px solid ${T.line}`, marginTop: 12, paddingTop: 6 } },
+      small(`${m.before >= 0 ? "Guany" : "P\xE8rdua"} d'abans de registrar-ho aqu\xED (${shortDate(m.startDate)})`, m.before),
+      small("Des que ho registres", m.since)
+    )
+  );
+}
 function BandTip({ active, payload, label }) {
   if (!active || !(payload == null ? void 0 : payload.length)) return null;
   const d = payload[0].payload;
@@ -530,7 +613,14 @@ const h = React.createElement;
 const CASH_DEFAULT = { openbank: null, tr: 0, car: 15000, emergency: 6000 };
 const parseMoney = (s) => {
   const t = String(s == null ? "" : s).trim().replace(/\s|€/g, "");
-  return parseNum(/^\d{1,3}(\.\d{3})+$/.test(t) ? t.replace(/\./g, "") : t);
+  const u = t.replace(/^[-+\u2212]/, "");
+  const sign = /^[-\u2212]/.test(t) ? -1 : 1;
+  let n;
+  if (/^\d+([.,]\d+)?$/.test(u) && !/^[1-9]\d{0,2}\.\d{3}$/.test(u)) n = Number(u.replace(",", "."));
+  else if (/^[1-9]\d{0,2}(\.\d{3})+(,\d+)?$/.test(u)) n = Number(u.replace(/\./g, "").replace(",", "."));
+  else if (/^[1-9]\d{0,2}(,\d{3})+\.\d+$/.test(u)) n = Number(u.replace(/,/g, ""));
+  else return null;
+  return sign * n;
 };
 const latestCash = (data) => {
   const hist = (data.cash && data.cash.history) || {};
@@ -676,7 +766,7 @@ function ConfirmBtn({ children, onConfirm, label = "Segur? Toca", style, kind = 
     } else setArmed(true);
   } }, armed ? label : children);
 }
-const SETTINGS_DEFAULT = { carTarget: 4e4, safeTarget: 30, bandLow: 25, bandHigh: 35, bandFrom: "2027-10-01", deployMonthly: 750 };
+const SETTINGS_DEFAULT = { carTarget: 4e4, safeTarget: 30, bandLow: 25, bandHigh: 35, bandFrom: "2027-10-01", planMonthly: 1300, deployMonthly: 750 };
 const settingsOf = (data) => ({ ...SETTINGS_DEFAULT, ...data.settings || {} });
 // Desplegament pendent cap al fons: 12 aportacions, de novembre del 2026 a octubre del 2027, el dia 2 (o el primer feiner).
 // Mateix criteri que pendingDeployment() del bot: si canvia l'un, cal canviar l'altre.
@@ -690,10 +780,54 @@ const pendingDeployment = (monthly, today) => {
   }
   return { left, amount: left * monthly };
 };
-const longTermSplit = (s, st, today) => {
-  const pend = pendingDeployment(st.deployMonthly, today);
+// Seguiment del pla: aportacions al Fidelity que consten al Registre (o corregides a mà a settings.planDone), no les que tocarien per data.
+// Mateix codi que planStatus() del bot: si canvia l'un, cal canviar l'altre.
+function planStatus(data, monthly, today) {
+  const fund = (data.etfs || []).find((e) => !e.archived && /fidelity/i.test(`${e.ticker || ""} ${e.name || ""}`));
+  if (!fund || !(monthly > 0)) return null;
+  // Amb el 90 % n'hi ha prou: el novembre i el desembre de 2026 van ser 1.250 € i no 1.300 €.
+  const min = monthly * 0.9;
+  const months = Array.from({ length: 12 }, (_, i) => {
+    const d = new Date(Date.UTC(2026, 10 + i, 2, 12));
+    const key = d.toISOString().slice(0, 7);
+    while (d.getUTCDay() === 0 || d.getUTCDay() === 6) d.setUTCDate(d.getUTCDate() + 1);
+    return { key, due: d.toISOString().slice(0, 10), sum: 0 };
+  });
+  const enough = (m) => m.sum >= min;
+  let opening = true;
+  for (const date of Object.keys(data.snapshots || {}).sort()) {
+    let f = Number(((data.snapshots[date] || {}).flows || {})[fund.id] || 0);
+    if (!(f > 0) || date > today) continue;
+    let i = -1;
+    months.forEach((m, k) => { if (m.due <= date) i = k; });
+    const same = months.findIndex((m) => m.key === date.slice(0, 7));
+    if (opening && i > 0) {
+      // El primer import apuntat pot portar diversos mesos junts: s'omplen de l'últim cap enrere.
+      for (let k = i; k >= 0 && f >= min; k--) {
+        months[k].sum += min;
+        f -= min;
+      }
+    } else {
+      const k = i >= 0 && !enough(months[i]) ? i : same >= 0 ? same : i;
+      if (k >= 0) months[k].sum += f;
+    }
+    opening = false;
+  }
+  const manual = (data.settings || {}).planDone || {};
+  for (const m of months) {
+    m.auto = enough(m);
+    m.done = typeof manual[m.key] === "boolean" ? manual[m.key] : m.auto;
+    m.late = !m.done && m.due <= today;
+  }
+  const done = months.filter((m) => m.done).length;
+  return { months, done, left: months.length - done, late: months.filter((m) => m.late) };
+}
+const longTermSplit = (s, st, today, plan) => {
+  // Cada aportació (planMonthly) surt en part del cash que ja hi ha (deployMonthly); la resta és estalvi nou i fa créixer el total.
+  const pend = plan ? { left: plan.left, amount: plan.left * st.deployMonthly } : pendingDeployment(st.deployMonthly, today);
   const pending = Math.min(pend.amount, Math.max(0, s.safe - s.bonds));
-  return { left: pend.left, pending, invested: s.invested + pending, safe: s.safe - pending, total: s.invested + s.safe };
+  const fresh = pend.left * Math.max(0, (st.planMonthly || 0) - st.deployMonthly);
+  return { left: pend.left, pending, fresh, invested: s.invested + pending + fresh, safe: s.safe - pending, total: s.invested + s.safe + fresh };
 };
 const BUCKET = { invested: "#2F6B4F", safe: "#2C5DA8", car: "#A8740A", emergency: "#B23A2B" };
 const cashAt = (data, date) => {
@@ -722,6 +856,18 @@ function summarize(data, rows) {
   const b = splitBuckets(data, last, c);
   return { c, ...b, short: c.openbank != null && (c.openbank || 0) < c.emergency + c.car, etfDate: last ? last.date : null };
 }
+// Diners posats als ETF després de l'últim cop que es va actualitzar el cash: mentre no s'actualitzi, el total els compta dues vegades.
+const flowsAfterCash = (data) => {
+  const d = latestCash(data).date;
+  if (!d) return 0;
+  return Object.entries(data.snapshots).filter(([k]) => k > d).reduce((t, [k, s]) => t + data.etfs.reduce((x, e) => {
+    const f = Number((s.flows || {})[e.id] || 0);
+    const first = !Object.keys(data.snapshots).some((j) => j < k && (hasVal((data.snapshots[j].values || {})[e.id]) || Number((data.snapshots[j].flows || {})[e.id])));
+    return e.prior && first ? x : x + f;
+  }, 0), 0);
+};
+// Un canvi massa gran per ser només el mercat: segurament falta apuntar una aportació, i sortiria com a guany.
+const looksLikeFlow = (diff, prev) => prev > 0 && Math.abs(diff) >= 100 && Math.abs(diff) / prev >= 0.08;
 function wealthSeries(data, rows) {
   const hist = data.cash && data.cash.history || {};
   const first = Object.keys(hist).sort()[0];
@@ -806,6 +952,37 @@ function WealthChart({ series }) {
 }
 const cashText = (n) => n == null ? "" : String(n).replace(".", ",");
 const SectionTitle = ({ children, aside }) => h("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 10, marginBottom: 12 } }, h("div", { style: { fontFamily: FONT_DISPLAY, fontSize: 19, fontWeight: 600, letterSpacing: ".01em" } }, children), aside && h("div", { style: { fontSize: 12.5, color: T.faint } }, aside));
+const monthName = (key, o = { month: "long" }) => new Date(key + "-15T12:00:00Z").toLocaleDateString("ca-ES", { ...o, timeZone: "UTC" });
+function PlanTrack({ plan, monthly, onToggle }) {
+  const [edit, setEdit] = useState(false);
+  const today = todayISO();
+  const recent = (m) => (ts(today) - ts(m.due)) / DAY <= 7;
+  const old = plan.late.filter((m) => !recent(m)), now = plan.late.filter(recent);
+  const names = (l) => l.map((m) => monthName(m.key)).join(", ");
+  return h(
+    "div",
+    null,
+    h("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10 } },
+      h("div", { style: { fontSize: 14, color: T.text } }, h("b", { style: { fontWeight: 600 } }, "Pla: "), `${plan.done} de ${plan.months.length} aportacions fetes`),
+      h("button", { type: "button", onClick: () => setEdit(!edit), style: { background: "none", border: 0, padding: "10px 0 10px 12px", fontFamily: FONT_UI, fontSize: 13, fontWeight: 600, color: T.muted, textDecoration: "underline", cursor: "pointer" } }, edit ? "Fet" : "Corregir")),
+    h("div", { style: { display: "grid", gridTemplateColumns: `repeat(${plan.months.length}, 1fr)`, gap: 3 } }, plan.months.map((m) => {
+      const can = edit && (m.due <= today || m.done);
+      const state = m.done ? "feta" : m.late ? "no consta" : "encara no toca";
+      return h("button", {
+        key: m.key, type: "button", disabled: !can, "aria-pressed": m.done, "aria-label": `${monthName(m.key, { month: "long", year: "numeric" })}: ${state}`,
+        onClick: () => onToggle(m),
+        style: { background: "none", border: 0, padding: edit ? "8px 0" : "2px 0", cursor: can ? "pointer" : "default", fontFamily: FONT_UI }
+      },
+        h("span", { style: { display: "block", height: edit ? 22 : 10, boxSizing: "border-box", background: m.done ? BUCKET.invested : m.late ? T.surface : T.surface2, border: m.done ? "none" : `1.5px ${m.late ? "dashed" : "solid"} ${m.late ? T.amber : T.surface2}` } }),
+        h("span", { style: { display: "block", fontSize: 11, color: T.faint, marginTop: 3 } }, monthName(m.key, { month: "narrow" }).toUpperCase()));
+    })),
+    h("div", { style: { fontSize: 13, color: T.muted, lineHeight: 1.5, marginTop: 6 } },
+      edit ? "Toca un mes per marcar-lo com a fet o no fet. No canvia cap import. Si deixes el pla, posa 0 a l'aportació al Fidelity, a Ajustos." : [
+        now.length > 0 && h("div", { key: "n" }, `Toca apuntar al Registre l'aportació ${/^[ao]/.test(names(now)) ? "d'" : "de "}${names(now)}, si ja s'ha fet.`),
+        old.length > 0 && h("div", { key: "o", style: { color: T.amber } }, `No ${old.length === 1 ? "consta" : "consten"} al Registre: ${names(old)}.`)
+      ])
+  );
+}
 function TabResum({ data, rows, persist, flash }) {
   const s = summarize(data, rows);
   const st = settingsOf(data);
@@ -841,28 +1018,36 @@ function TabResum({ data, rows, persist, flash }) {
     store({ ...v, car: Math.max(0, v.car + n) }, `${eur(n, 0)} sumats al cotxe`);
     setIncome("");
   };
+  const moved = flowsAfterCash(data);
   const share = (v) => s.total > 0 ? v / s.total : 0;
+  const lr = [...rows].reverse().find((r) => r.total != null);
+  let put = 0;
+  if (lr) for (const e of data.etfs) if (!e.archived && !/vanguard/i.test(`${e.ticker} ${e.name}`) && lr.per[e.id]) put += lr.per[e.id].cum;
+  const won = s.invested - put;
+  const investedText = put > 0 ? h(React.Fragment, null, `Hi has posat ${eur(put, 0)} \xB7 `, h("span", { style: { color: won >= 0 ? T.gain : T.loss, fontWeight: 600 } }, `${won >= 0 ? "guanyes" : "perds"} ${eur(Math.abs(won), 0)}`)) : "ETF i fons Fidelity";
   const parts = [
-    { k: "Invertit", v: s.invested, color: BUCKET.invested, sub: "ETF i fons Fidelity" },
+    { k: "Invertit", v: s.invested, color: BUCKET.invested, sub: investedText },
     { k: "Segur", v: s.safe, color: BUCKET.safe, sub: "Cash de llarg termini i Vanguard" },
     { k: "Cotxe", v: s.car, color: BUCKET.car, sub: `${pctPlain(s.car / st.carTarget, 0)} dels ${eur(st.carTarget, 0)} de l'objectiu` },
     { k: "Emerg\xE8ncia", v: s.emergency, color: BUCKET.emergency, sub: "No es toca" }
   ];
-  const lt = longTermSplit(s, st, todayISO());
-  const long = lt.total;
-  const safeShare = long > 0 ? lt.safe / long : null;
+  const plan = planStatus(data, st.planMonthly, todayISO());
+  const lt = longTermSplit(s, st, todayISO(), plan);
+  const long = s.invested + s.safe;
+  const safeShare = long > 0 ? s.safe / long : null; // la situació real d'avui
+  const planShare = lt.pending + lt.fresh > 0 ? lt.safe / lt.total : null; // com quedaria si es fan totes les aportacions pendents
   const bandOn = todayISO() >= st.bandFrom;
   const target = st.safeTarget / 100;
-  const move = safeShare == null ? 0 : lt.safe - target * long;
-  const fid = data.etfs.find((e) => !e.archived && /fidelity|msci\s*world/i.test(`${e.ticker} ${e.name}`));
+  const move = safeShare == null ? 0 : s.safe - target * long;
+  const fid = data.etfs.find((e) => !e.archived && /fidelity/i.test(`${e.ticker} ${e.name}`));
   const lastRow = [...rows].reverse().find((r) => r.total != null);
   const fidPer = fid && lastRow && lastRow.per[fid.id];
   const fidLoss = fidPer && fidPer.value != null && fidPer.value < fidPer.cum;
   let advice = null;
-  if (safeShare != null) {
+  if (safeShare != null && bandOn) {
     const amt = eur(Math.abs(move), 0);
-    if (safeShare > st.bandHigh / 100) advice = { color: bandOn ? T.amber : T.muted, text: `La part segura est\xE0 per sobre de la banda. Per tornar al ${st.safeTarget} % caldria passar ${amt} del cash segur al fons Fidelity.` };
-    else if (safeShare < st.bandLow / 100) advice = { color: bandOn ? T.amber : T.muted, text: `La part segura est\xE0 per sota de la banda. Per tornar al ${st.safeTarget} % caldria traspassar ${amt} del Fidelity al Vanguard${fidLoss ? ", per\xF2 ara el Fidelity est\xE0 en p\xE8rdues: segons el pla, no es traspassa" : ", sense impostos"}.` };
+    if (safeShare > st.bandHigh / 100) advice = { color: T.amber, text: `La part segura est\xE0 per sobre de la banda. Per tornar al ${st.safeTarget} % caldria passar ${amt} del cash segur al fons Fidelity.` };
+    else if (safeShare < st.bandLow / 100) advice = { color: T.amber, text: `La part segura est\xE0 per sota de la banda. Per tornar al ${st.safeTarget} % caldria traspassar ${amt} del Fidelity al Vanguard${fidLoss ? ", per\xF2 ara el Fidelity est\xE0 en p\xE8rdues: segons el pla, no es traspassa" : ", sense impostos"}.` };
     else advice = { color: T.muted, text: `Dins la banda. Per quedar exactament al ${st.safeTarget} % caldria moure ${amt}, per\xF2 no cal fer res.` };
   }
   const series = useMemo(() => wealthSeries(data, rows), [data, rows]);
@@ -871,6 +1056,7 @@ function TabResum({ data, rows, persist, flash }) {
   return h(
     React.Fragment,
     null,
+    s.c.openbank != null && Math.abs(moved) >= 1 && h(Card, { style: { borderColor: T.amber } }, h("div", { style: { fontSize: 14, lineHeight: 1.5 } }, h("b", { style: { fontWeight: 600 } }, "Actualitza el cash. "), moved > 0 ? `Des del ${shortDate(s.c.date)} has posat ${eur(moved, 0)} als ETF i el fons. Si han sortit d'aquest cash, ara el total els compta dues vegades.` : `Des del ${shortDate(s.c.date)} has tret ${eur(-moved, 0)} dels ETF i el fons. Si han anat a aquest cash, ara falten al total.`)),
     s.c.openbank == null && h(Card, { style: { borderColor: T.amber } }, h("div", { style: { fontSize: 14, lineHeight: 1.5 } }, "Escriu a baix el saldo d'Openbank i el cash de Trade Republic per veure el repartiment.")),
     h(
       Card,
@@ -887,22 +1073,32 @@ function TabResum({ data, rows, persist, flash }) {
       h("div", { style: { display: "flex", gap: 18, borderTop: `1px solid ${T.line}`, paddingTop: 10 } }, h(Stat, { label: "En efectiu", value: eur(s.cash, 0), sub: pctPlain(share(s.cash), 1) }), h(Stat, { label: "En fons i ETF", value: eur(s.invested + s.bonds, 0), sub: pctPlain(share(s.invested + s.bonds), 1) })),
       s.short && note("El saldo d'Openbank no cobreix l'emerg\xE8ncia i el cotxe. Revisa les xifres.", T.loss)
     ),
-    safeShare != null && s.c.openbank != null && h(
-      Card,
-      { style: advice && advice.color === T.amber ? { borderColor: T.amber } : void 0 },
-      h(SectionTitle, { aside: `objectiu ${100 - st.safeTarget}/${st.safeTarget}` }, "Llarg termini"),
-      h("div", { style: { display: "flex", gap: 18 } }, h(Stat, { label: "Invertit", value: pctPlain(1 - safeShare, 1), sub: eur(lt.invested, 0), big: true }), h(Stat, { label: "Segur", value: pctPlain(safeShare, 1), sub: eur(lt.safe, 0), big: true })),
-      h(BandGauge, { share: safeShare, s: st }),
-      h("div", { style: { fontSize: 12, color: T.faint, display: "flex", gap: 14, flexWrap: "wrap" } }, h("span", null, h("span", { style: { display: "inline-block", width: 14, height: 8, background: `${BUCKET.safe}38`, marginRight: 5 } }), `banda ${st.bandLow}-${st.bandHigh} %`), h("span", null, h("span", { style: { display: "inline-block", width: 12, borderTop: `1.5px dashed ${T.muted}`, marginRight: 5, verticalAlign: "middle" } }), `objectiu ${st.safeTarget} %`)),
-      lt.pending > 0 && note(`Compta com a invertits els ${eur(lt.pending, 0)} que encara han d'anar al fons (${lt.left} ${lt.left === 1 ? "aportaci\xF3" : "aportacions"} del pla), igual que el bot. Avui, sense comptar-los: ${pctPlain(s.invested / long, 1)} invertit i ${pctPlain(s.safe / long, 1)} segur.`, T.muted),
-      advice && note(advice.text, advice.color === T.amber ? T.text : T.muted),
-      !bandOn && note(`La banda s'aplica a partir del ${longDate(st.bandFrom)}. Fins llavors, aix\xF2 \xE9s nom\xE9s informatiu.`)
-    ),
     h(
       Card,
       null,
       h(SectionTitle, { aside: series.length ? `des del ${shortDate(series[0].date)}` : null }, "Com ha evolucionat"),
       series.length >= 2 ? h(WealthChart, { series }) : h("div", { style: { fontSize: 13.5, color: T.faint, lineHeight: 1.5 } }, "El gr\xE0fic comen\xE7a el primer dia que desis el cash i es dibuixa a partir del segon dia amb dades.")
+    ),
+    safeShare != null && s.c.openbank != null && h(
+      Card,
+      { style: advice && advice.color === T.amber ? { borderColor: T.amber } : void 0 },
+      h(SectionTitle, { aside: "sense cotxe ni emergència" }, "Llarg termini, avui"),
+      h("div", { style: { display: "flex", gap: 18 } }, h(Stat, { label: "Invertit", value: eur(s.invested, 0), sub: pctPlain(1 - safeShare, 1) }), h(Stat, { label: "Segur", value: eur(s.safe, 0), sub: pctPlain(safeShare, 1) })),
+      bandOn && h(BandGauge, { share: safeShare, s: st }),
+      bandOn && h("div", { style: { fontSize: 12, color: T.faint } }, `Part segura: banda ${st.bandLow}-${st.bandHigh} %, objectiu ${st.safeTarget} %`),
+      advice && note(advice.text, advice.color === T.amber ? T.text : T.muted),
+      (plan || planShare != null || !bandOn) && h(
+        "div",
+        { style: { borderTop: `1px solid ${T.line}`, marginTop: 14, paddingTop: 10, fontSize: 13, color: T.muted, lineHeight: 1.5 } },
+        plan && h(PlanTrack, { plan, monthly: st.planMonthly, onToggle: (m) => {
+          const planDone = { ...(st.planDone || {}) };
+          if (!m.done === m.auto) delete planDone[m.key];
+          else planDone[m.key] = !m.done;
+          persist({ ...data, settings: { ...data.settings, planDone } });
+        } }),
+        planShare != null && h("div", { style: { marginTop: plan ? 8 : 0 } }, h("b", { style: { fontWeight: 600 } }, "Si segueixes el pla: "), `quan facis ${lt.left === 1 ? "l'aportació que queda" : `les ${lt.left} aportacions de ${eur(st.planMonthly, 0)} que queden`}, ${eur(lt.pending + lt.fresh, 0)} en total (${[lt.pending > 0 && `${eur(lt.pending, 0)} del cash que ja tens`, lt.fresh > 0 && `${eur(lt.fresh, 0)} d'estalvi nou`].filter(Boolean).join(" i ")}), tindries un ${pctPlain(1 - planShare, 0)} invertit i un ${pctPlain(planShare, 0)} segur, amb els preus d'avui i sense comptar altres estalvis.`),
+        !bandOn && h("div", { style: { marginTop: planShare != null ? 6 : 0 } }, `L'objectiu ${100 - st.safeTarget}/${st.safeTarget} es comprova a partir del ${longDate(st.bandFrom)}. Fins llavors no cal fer res.`)
+      )
     ),
     h(
       Card,
@@ -918,13 +1114,14 @@ function TabResum({ data, rows, persist, flash }) {
 function GoalsCard({ data, persist, flash }) {
   const st = settingsOf(data);
   const ob = data.products.find((p) => /openbank/i.test(p.name)) || data.products[0];
-  const [f, setF] = useState({ car: cashText(st.carTarget), target: String(st.safeTarget), lo: String(st.bandLow), hi: String(st.bandHigh), from: st.bandFrom, dep: cashText(st.deployMonthly), rate: ob ? cashText(ob.rate) : "" });
+  const [f, setF] = useState({ car: cashText(st.carTarget), target: String(st.safeTarget), lo: String(st.bandLow), hi: String(st.bandHigh), from: st.bandFrom, plan: cashText(st.planMonthly), dep: cashText(st.deployMonthly), rate: ob ? cashText(ob.rate) : "" });
   const set = (k) => (v) => setF({ ...f, [k]: v });
   const save = () => {
-    const car = parseMoney(f.car), tg = parseQty(f.target), lo = parseQty(f.lo), hi = parseQty(f.hi), rate = parseQty(f.rate), dep = f.dep.trim() ? parseMoney(f.dep) : 0;
+    const car = parseMoney(f.car), tg = parseQty(f.target), lo = parseQty(f.lo), hi = parseQty(f.hi), rate = parseQty(f.rate), pla = f.plan.trim() ? parseMoney(f.plan) : 0, dep = pla === 0 ? 0 : f.dep.trim() ? parseMoney(f.dep) : 0;
     if (!(car > 0) || !(dep >= 0) || !(lo >= 0 && lo < tg && tg < hi && hi <= 100) || !ISO_DAY.test(f.from)) return flash("Revisa els valors: imports positius i la banda al voltant de l'objectiu");
+    if (!(pla >= 0) || dep > pla) return flash("La part que surt del cash no pot ser m\xE9s gran que l'aportaci\xF3 al Fidelity");
     const products = ob && rate != null ? data.products.map((p) => p.id === ob.id ? { ...p, rate } : p) : data.products;
-    persist({ ...data, products, settings: { ...data.settings, deployMonthly: dep, carTarget: car, safeTarget: tg, bandLow: lo, bandHigh: hi, bandFrom: f.from } });
+    persist({ ...data, products, settings: { ...data.settings, planMonthly: pla, deployMonthly: dep, carTarget: car, safeTarget: tg, bandLow: lo, bandHigh: hi, bandFrom: f.from } });
     flash("Objectius desats");
   };
   return h(
@@ -938,12 +1135,13 @@ function GoalsCard({ data, persist, flash }) {
       h(Field, { label: "Tipus d'Openbank", value: f.rate, onChange: set("rate"), suffix: "%" }),
       h(Field, { label: "Part segura objectiu", value: f.target, onChange: set("target"), suffix: "%" }),
       h(Field, { label: "Banda s'aplica des de", value: f.from, onChange: set("from"), mono: false, type: "date" }),
-      h(Field, { label: "Desplegament mensual", value: f.dep, onChange: set("dep"), suffix: "\u20AC" }),
+      h(Field, { label: "Aportaci\xF3 al Fidelity, al mes", value: f.plan, onChange: set("plan"), suffix: "\u20AC" }),
+      h(Field, { label: "D'aquesta, del cash que ja tens", value: f.dep, onChange: set("dep"), suffix: "\u20AC" }),
       h(Field, { label: "Banda, m\xEDnim", value: f.lo, onChange: set("lo"), suffix: "%" }),
       h(Field, { label: "Banda, m\xE0xim", value: f.hi, onChange: set("hi"), suffix: "%" })
     ),
     h(Btn, { onClick: save, style: { width: "100%", marginTop: 14 } }, "Desar els objectius"),
-    h("div", { style: { fontSize: 12.5, color: T.faint, lineHeight: 1.5, marginTop: 10 } }, "L'import d'emerg\xE8ncia es canvia al Resum, quan actualitzes el cash. El tipus d'Openbank s'usa a Comparar. El bot fa servir la banda i el desplegament d'aqu\xED per calcular el 70/30.")
+    h("div", { style: { fontSize: 12.5, color: T.faint, lineHeight: 1.5, marginTop: 10 } }, "L'import d'emerg\xE8ncia es canvia al Resum, quan actualitzes el cash. El tipus d'Openbank s'usa a Comparar. El bot fa servir la banda i el pla d'aqu\xED. La part de l'aportaci\xF3 que no surt del cash que ja tens compta com a estalvi nou.")
   );
 }
 function App() {
@@ -1172,7 +1370,7 @@ function App() {
     backdropFilter: "blur(8px)",
     borderBottom: `1px solid ${T.line}`,
     padding: "14px 16px 12px"
-  } }, /* @__PURE__ */ React.createElement("div", { style: { display: "flex", alignItems: "baseline", justifyContent: "space-between" } }, /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("div", { style: { fontSize: 14, color: T.muted } }, tab === "resum" ? "Total estalviat" : "Valor de la cartera"), /* @__PURE__ */ React.createElement("div", { style: { fontFamily: FONT_DISPLAY, fontSize: 44, fontWeight: 600, lineHeight: 1, marginTop: 2 } }, tab === "resum" ? eur(summarize(data, rows).total) : lastRow ? eur(lastRow.total) : "\u2014")), /* @__PURE__ */ React.createElement("div", { style: { textAlign: "right", display: tab === "resum" ? "none" : "block" } }, /* @__PURE__ */ React.createElement("div", { style: { fontSize: 13, color: T.muted } }, "Darrer dia"), /* @__PURE__ */ React.createElement("div", { style: { fontFamily: FONT_DISPLAY, fontSize: 20, fontWeight: 600, color: dayDelta == null ? T.faint : dayDelta >= 0 ? T.gain : T.loss, marginTop: 4 } }, dayDelta == null ? "\u2014" : `${eurSigned(dayDelta)}`), /* @__PURE__ */ React.createElement("div", { style: { fontFamily: FONT_NUM, fontSize: 11.5, color: T.faint } }, dayPct == null ? "" : pct(dayPct)))), lastRow && tab !== "resum" && /* @__PURE__ */ React.createElement("div", { style: { fontSize: 11, color: T.faint, marginTop: 6 } }, "\xDAltim registre: ", longDate(lastRow.date)), sync.enabled && (sync.pending || sync.error) && h("div", { onClick: () => setTab("ajustos"), style: { fontSize: 11, marginTop: 4, color: sync.error ? T.loss : T.amber, cursor: "pointer" } }, sync.error ? `Sense sincronitzar: ${sync.error}` : "Canvis pendents d'enviar al Worker")), backup.stale && storageOk && /* @__PURE__ */ React.createElement("button", { onClick: () => setTab("ajustos"), style: {
+  } }, /* @__PURE__ */ React.createElement("div", { style: { display: "flex", alignItems: "baseline", justifyContent: "space-between" } }, /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("div", { style: { fontSize: 14, color: T.muted } }, tab === "resum" ? "Total estalviat" : "Valor de la cartera"), /* @__PURE__ */ React.createElement("div", { style: { fontFamily: FONT_DISPLAY, fontSize: 44, fontWeight: 600, lineHeight: 1, marginTop: 2 } }, tab === "resum" ? eur(summarize(data, rows).total) : lastRow ? eur(lastRow.total) : "\u2014")), /* @__PURE__ */ React.createElement("div", { style: { textAlign: "right", display: tab === "resum" ? "none" : "block" } }, /* @__PURE__ */ React.createElement("div", { style: { fontSize: 13, color: T.muted } }, "Darrer dia"), /* @__PURE__ */ React.createElement("div", { style: { fontFamily: FONT_DISPLAY, fontSize: 20, fontWeight: 600, color: dayDelta == null ? T.faint : dayDelta >= 0 ? T.gain : T.loss, marginTop: 4 } }, dayDelta == null ? "\u2014" : `${eurSigned(dayDelta)}`), /* @__PURE__ */ React.createElement("div", { style: { fontFamily: FONT_NUM, fontSize: 11.5, color: T.faint } }, dayPct == null ? "" : pct(dayPct)))), lastRow && tab !== "resum" && tab !== "cartera" && h("div", { style: { fontSize: 14, color: T.muted, marginTop: 6 } }, `Hi has posat ${eur(lastRow.invested)} \xB7 `, h("b", { style: { color: lastRow.total >= lastRow.invested ? T.gain : T.loss, fontWeight: 600, whiteSpace: "nowrap" } }, `${lastRow.total >= lastRow.invested ? "guanyes" : "perds"} ${eur(Math.abs(lastRow.total - lastRow.invested))}`)), lastRow && tab !== "resum" && /* @__PURE__ */ React.createElement("div", { style: { fontSize: 11, color: T.faint, marginTop: 6 } }, "\xDAltim registre: ", longDate(lastRow.date)), sync.enabled && (sync.pending || sync.error) && h("div", { onClick: () => setTab("ajustos"), style: { fontSize: 11, marginTop: 4, color: sync.error ? T.loss : T.amber, cursor: "pointer" } }, sync.error ? `Sense sincronitzar: ${sync.error}` : "Canvis pendents d'enviar al Worker")), backup.stale && storageOk && /* @__PURE__ */ React.createElement("button", { onClick: () => setTab("ajustos"), style: {
     width: "100%",
     textAlign: "left",
     cursor: "pointer",
@@ -1372,7 +1570,7 @@ function TabRegistre({ data, rows, etfs, persist, flash }) {
         },
         suffix: "\u20AC"
       }
-    ), diff != null && /* @__PURE__ */ React.createElement("div", { style: { fontFamily: FONT_NUM, fontSize: 12.5, color: diff >= 0 ? T.gain : T.loss, marginTop: 5 } }, eurSigned(diff), " respecte al registre anterior", f !== 0 ? " (sense comptar el moviment)" : ""), openFlow[e.id] ? /* @__PURE__ */ React.createElement("div", { style: { marginTop: 10, paddingLeft: 10, borderLeft: `2px solid ${T.amber}55` } }, /* @__PURE__ */ React.createElement(
+    ), diff != null && /* @__PURE__ */ React.createElement("div", { style: { fontFamily: FONT_NUM, fontSize: 12.5, color: diff >= 0 ? T.gain : T.loss, marginTop: 5 } }, eurSigned(diff), " respecte al registre anterior", f !== 0 ? " (sense comptar el moviment)" : ""), diff != null && f === 0 && looksLikeFlow(diff, prev) && h("div", { role: "status", style: { fontSize: 13, lineHeight: 1.45, color: T.amber, marginTop: 5 } }, `Has ${diff > 0 ? "posat" : "retirat"} diners? Apunta-ho com a moviment; si no, sortir\xE0 com a ${diff > 0 ? "guany" : "p\xE8rdua"}.`), openFlow[e.id] ? /* @__PURE__ */ React.createElement("div", { style: { marginTop: 10, paddingLeft: 10, borderLeft: `2px solid ${T.amber}55` } }, /* @__PURE__ */ React.createElement(
       Field,
       {
         label: "Diners posats o retirats avui",
@@ -1476,7 +1674,6 @@ function AddEtfForm({ data, persist, flash, onDone }) {
   ))), /* @__PURE__ */ React.createElement("div", { style: { display: "flex", gap: 10, marginTop: 14 } }, /* @__PURE__ */ React.createElement(Btn, { onClick: submit, style: { flex: 1 } }, "Afegir"), /* @__PURE__ */ React.createElement(Btn, { kind: "ghost", onClick: onDone }, "Cancel\xB7lar")));
 }
 function TabCartera({ data, rows, etfs }) {
-  var _a;
   const [period, setPeriod] = useState("tot");
   const [open, setOpen] = useState(null);
   const filtered = useMemo(() => {
@@ -1489,40 +1686,20 @@ function TabCartera({ data, rows, etfs }) {
   const last = [...rows].reverse().find((r) => r.total != null);
   if (!last) return /* @__PURE__ */ React.createElement(Empty, { title: "Registra el valor dels teus ETF i aqu\xED veur\xE0s com evolucionen." });
   const isAllTime = period === "tot";
-  const firstValid = rows.find((r) => r.total != null);
-  const allTimeGain = last.total - last.invested;
-  const allTimeTwr = twrBetween(firstValid.idx, last.idx);
-  const allTimeDays = (last.t - firstValid.t) / DAY;
-  const allTimeTwrAnn = annualize(allTimeTwr, allTimeDays);
-  const pf = filtered.filter((r) => r.total != null);
-  const periodGain = pf.length > 1 ? pf[pf.length - 1].total - pf[0].total - pf.slice(1).reduce((s, r) => s + (r.ext || 0), 0) : 0;
-  const periodTwr = pf.length > 1 ? twrBetween(pf[0].idx, pf[pf.length - 1].idx) : null;
-  const periodDays = pf.length > 1 ? (pf[pf.length - 1].t - pf[0].t) / DAY : 0;
-  const periodTwrAnn = annualize(periodTwr, periodDays);
-  const periodStart = (_a = pf[0]) == null ? void 0 : _a.date;
-  const gain = isAllTime ? allTimeGain : periodGain;
-  const twr = isAllTime ? allTimeTwr : periodTwr;
-  const twrAnn = isAllTime ? allTimeTwrAnn : periodTwrAnn;
-  const days = isAllTime ? allTimeDays : periodDays;
-  return /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(PeriodBar, { value: period, onChange: setPeriod }), /* @__PURE__ */ React.createElement(Card, null, /* @__PURE__ */ React.createElement("div", { style: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16 } }, /* @__PURE__ */ React.createElement(
-    Stat,
-    {
-      label: "Guany",
-      value: eurSigned(gain),
-      color: gain >= 0 ? T.gain : T.loss,
-      big: true,
-      sub: isAllTime ? `sobre ${eur(last.invested, 0)} posats en total` : `des del ${shortDate(periodStart)}`
-    }
-  ), /* @__PURE__ */ React.createElement(
-    Stat,
-    {
-      label: "Rendiment real",
-      value: pct(twr),
-      color: twr >= 0 ? T.gain : T.loss,
-      big: true,
-      sub: twrAnn != null ? `${pct(twrAnn)} anual equivalent` : `${Math.round(days)} dies de seguiment`
-    }
-  )), /* @__PURE__ */ React.createElement("div", { style: { height: 1, background: T.line, margin: "14px 0" } }), /* @__PURE__ */ React.createElement("div", { style: { fontSize: 12.5, color: T.faint, lineHeight: 1.5 } }, isAllTime ? /* @__PURE__ */ React.createElement(React.Fragment, null, "El ", /* @__PURE__ */ React.createElement("b", { style: { color: T.muted } }, "guany"), " \xE9s quant m\xE9s val la cartera del que hi has posat mai (inclou-hi qualsevol guany d'abans de comen\xE7ar a fer-ne seguiment aqu\xED, si n'hi havia). Per aix\xF2 pot no coincidir amb els per\xEDodes curts, que nom\xE9s miren el seu propi tram. El", " ", /* @__PURE__ */ React.createElement("b", { style: { color: T.muted } }, "rendiment real"), " \xE9s el n\xFAmero honest per comparar amb un dip\xF2sit.") : /* @__PURE__ */ React.createElement(React.Fragment, null, "El ", /* @__PURE__ */ React.createElement("b", { style: { color: T.muted } }, "guany"), " \xE9s quant ha canviat el valor des del ", shortDate(periodStart), ", sense comptar el que hi has afegit o tret pel mig. El ", /* @__PURE__ */ React.createElement("b", { style: { color: T.muted } }, "rendiment real"), " \xE9s el mateix en percentatge \u2014 comparable amb un dip\xF2sit nom\xE9s per aquest tram."))), /* @__PURE__ */ React.createElement(Card, null, /* @__PURE__ */ React.createElement("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "baseline", marginBottom: 4 } }, /* @__PURE__ */ React.createElement("div", { style: { fontFamily: FONT_DISPLAY, fontSize: 19, fontWeight: 600 } }, "Valor i diners posats"), /* @__PURE__ */ React.createElement("div", { style: { fontFamily: FONT_NUM, fontSize: 12.5, color: periodTwr >= 0 ? T.gain : T.loss } }, pct(periodTwr), " al per\xEDode")), /* @__PURE__ */ React.createElement("div", { style: { marginBottom: 8 } }, /* @__PURE__ */ React.createElement(Chip, { color: T.text, label: "Valor" }), /* @__PURE__ */ React.createElement(Chip, { color: T.amber, label: "Diners posats", dashed: true }), /* @__PURE__ */ React.createElement(Chip, { color: T.gain, label: "Franja de guany" })), /* @__PURE__ */ React.createElement(GainBandChart, { rows: filtered })), etfs.length > 1 && /* @__PURE__ */ React.createElement(Card, null, /* @__PURE__ */ React.createElement("div", { style: { fontFamily: FONT_DISPLAY, fontSize: 19, fontWeight: 600, marginBottom: 8 } }, "Cada ETF per separat"), /* @__PURE__ */ React.createElement("div", { style: { marginBottom: 6 } }, /* @__PURE__ */ React.createElement(Chip, { color: T.text, label: "Cartera" }), etfs.map((e, i) => /* @__PURE__ */ React.createElement(Chip, { key: e.id, color: e.color || SERIES_COLORS[i % SERIES_COLORS.length], label: e.ticker }))), /* @__PURE__ */ React.createElement(CompareChart, { rows: filtered, etfs }), /* @__PURE__ */ React.createElement("div", { style: { fontSize: 12, color: T.faint, marginTop: 8, lineHeight: 1.5 } }, "Cada l\xEDnia comen\xE7a a 100 el primer dia del per\xEDode, o el dia del seu primer registre si \xE9s posterior. Aix\xED pots comparar un ETF de 300 \u20AC amb un de 5.000 \u20AC.")), /* @__PURE__ */ React.createElement("div", { style: { fontSize: 13, color: T.muted, textTransform: "none", marginTop: 4 } }, "Posicions"), etfs.map((e, i) => {
+  const m = moneySummary(filtered, isAllTime);
+  return /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(PeriodBar, { value: period, onChange: setPeriod }), h(MoneyCard, { m, allTime: isAllTime }), h(
+    Card,
+    null,
+    h(SectionTitle, { aside: isAllTime ? null : `des del ${shortDate(m.startDate)}` }, "Guany o p\xE8rdua, dia a dia"),
+    h(GainChart, { series: m.series }),
+    h("div", { style: { fontSize: 12.5, color: T.faint, lineHeight: 1.5, marginTop: 6 } }, "Per sobre de la l\xEDnia del zero guanyes; per sota, perds. Les aportacions no la fan pujar.")
+  ), h(
+    Card,
+    null,
+    h(SectionTitle, null, "Valor i diners posats"),
+    h("div", { style: { marginBottom: 8 } }, h(Chip, { color: T.text, label: "Valor" }), h(Chip, { color: T.amber, label: "Diners posats", dashed: true })),
+    h(GainBandChart, { rows: filtered })
+  ), etfs.length > 1 && /* @__PURE__ */ React.createElement(Card, null, /* @__PURE__ */ React.createElement("div", { style: { fontFamily: FONT_DISPLAY, fontSize: 19, fontWeight: 600, marginBottom: 8 } }, "Cada ETF per separat"), /* @__PURE__ */ React.createElement("div", { style: { marginBottom: 6 } }, /* @__PURE__ */ React.createElement(Chip, { color: T.text, label: "Cartera" }), etfs.map((e, i) => /* @__PURE__ */ React.createElement(Chip, { key: e.id, color: e.color || SERIES_COLORS[i % SERIES_COLORS.length], label: e.ticker }))), /* @__PURE__ */ React.createElement(CompareChart, { rows: filtered, etfs }), /* @__PURE__ */ React.createElement("div", { style: { fontSize: 12, color: T.faint, marginTop: 8, lineHeight: 1.5 } }, "Cada l\xEDnia comen\xE7a a 100 el primer dia del per\xEDode, o el dia del seu primer registre si \xE9s posterior. Serveix per comparar com es mou cada ETF, hi tinguis 300 \u20AC o 5.000 \u20AC; no diu quant hi guanyes.")), /* @__PURE__ */ React.createElement("div", { style: { fontSize: 13, color: T.muted, textTransform: "none", marginTop: 4 } }, "Posicions"), etfs.map((e, i) => {
     const cur = last.per[e.id];
     if (!cur || cur.value == null) return null;
     const color = e.color || SERIES_COLORS[i % SERIES_COLORS.length];
@@ -1530,7 +1707,7 @@ function TabCartera({ data, rows, etfs }) {
     const simpleReturn = cur.cum > 0 ? g / cur.cum : null;
     const weight = last.total > 0 ? cur.value / last.total : 0;
     const isOpen = open === e.id;
-    return /* @__PURE__ */ React.createElement(Card, { key: e.id, style: { padding: 0, overflow: "hidden" } }, /* @__PURE__ */ React.createElement("div", { onClick: () => setOpen(isOpen ? null : e.id), style: { padding: 14, cursor: "pointer" } }, /* @__PURE__ */ React.createElement("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "center" } }, /* @__PURE__ */ React.createElement("div", { style: { display: "flex", alignItems: "center", gap: 9, minWidth: 0 } }, /* @__PURE__ */ React.createElement("span", { style: { width: 8, height: 26, borderRadius: 3, background: color, flexShrink: 0 } }), /* @__PURE__ */ React.createElement("div", { style: { minWidth: 0 } }, /* @__PURE__ */ React.createElement("div", { style: { fontWeight: 700, fontSize: 15 } }, e.ticker), /* @__PURE__ */ React.createElement("div", { style: { color: T.faint, fontSize: 11.5, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: 150 } }, e.name))), /* @__PURE__ */ React.createElement("div", { style: { textAlign: "right" } }, /* @__PURE__ */ React.createElement("div", { style: { fontFamily: FONT_NUM, fontSize: 16 } }, eur(cur.value)), /* @__PURE__ */ React.createElement("div", { style: { fontFamily: FONT_NUM, fontSize: 12.5, color: g >= 0 ? T.gain : T.loss } }, eurSigned(g), " \xB7 ", pct(simpleReturn)))), /* @__PURE__ */ React.createElement("div", { style: { marginTop: 11, height: 4, background: T.surface2, borderRadius: 3, overflow: "hidden" } }, /* @__PURE__ */ React.createElement("div", { style: { width: `${(weight * 100).toFixed(1)}%`, height: "100%", background: color, opacity: 0.75 } })), /* @__PURE__ */ React.createElement("div", { style: { fontSize: 11, color: T.faint, marginTop: 5, display: "flex", justifyContent: "space-between" } }, /* @__PURE__ */ React.createElement("span", null, pctPlain(weight, 1), " de la cartera"), /* @__PURE__ */ React.createElement("span", null, isOpen ? "Tancar \u25B4" : "Veure evoluci\xF3 \u25BE"))), isOpen && /* @__PURE__ */ React.createElement("div", { style: { padding: "0 14px 14px", borderTop: `1px solid ${T.line}` } }, /* @__PURE__ */ React.createElement("div", { style: { display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 10, padding: "12px 0" } }, /* @__PURE__ */ React.createElement(Stat, { label: "Posats", value: eur(cur.cum, 0) }), /* @__PURE__ */ React.createElement(Stat, { label: "Valor", value: eur(cur.value, 0) }), /* @__PURE__ */ React.createElement(Stat, { label: "Rendiment", value: pct(simpleReturn), color: simpleReturn >= 0 ? T.gain : T.loss })), /* @__PURE__ */ React.createElement(GainBandChart, { rows: filtered.map((r) => {
+    return /* @__PURE__ */ React.createElement(Card, { key: e.id, style: { padding: 0, overflow: "hidden" } }, /* @__PURE__ */ React.createElement("div", { onClick: () => setOpen(isOpen ? null : e.id), style: { padding: 14, cursor: "pointer" } }, /* @__PURE__ */ React.createElement("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "center" } }, /* @__PURE__ */ React.createElement("div", { style: { display: "flex", alignItems: "center", gap: 9, minWidth: 0 } }, /* @__PURE__ */ React.createElement("span", { style: { width: 8, height: 26, borderRadius: 3, background: color, flexShrink: 0 } }), /* @__PURE__ */ React.createElement("div", { style: { minWidth: 0 } }, /* @__PURE__ */ React.createElement("div", { style: { fontWeight: 700, fontSize: 15 } }, e.ticker), /* @__PURE__ */ React.createElement("div", { style: { color: T.faint, fontSize: 11.5, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: 150 } }, e.name))), /* @__PURE__ */ React.createElement("div", { style: { textAlign: "right" } }, /* @__PURE__ */ React.createElement("div", { style: { fontFamily: FONT_NUM, fontSize: 16 } }, eur(cur.value)), /* @__PURE__ */ React.createElement("div", { style: { fontFamily: FONT_NUM, fontSize: 12.5, color: g >= 0 ? T.gain : T.loss } }, eurSigned(g), " \xB7 ", pct(simpleReturn)))), /* @__PURE__ */ React.createElement("div", { style: { marginTop: 11, height: 4, background: T.surface2, borderRadius: 3, overflow: "hidden" } }, /* @__PURE__ */ React.createElement("div", { style: { width: `${(weight * 100).toFixed(1)}%`, height: "100%", background: color, opacity: 0.75 } })), /* @__PURE__ */ React.createElement("div", { style: { fontSize: 11, color: T.faint, marginTop: 5, display: "flex", justifyContent: "space-between" } }, /* @__PURE__ */ React.createElement("span", null, `Hi has posat ${eur(cur.cum, 0)} \xB7 ${pctPlain(weight, 0)} de la cartera`), /* @__PURE__ */ React.createElement("span", null, isOpen ? "Tancar \u25B4" : "Veure evoluci\xF3 \u25BE"))), isOpen && /* @__PURE__ */ React.createElement("div", { style: { padding: "0 14px 14px", borderTop: `1px solid ${T.line}` } }, /* @__PURE__ */ React.createElement("div", { style: { display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 10, padding: "12px 0" } }, /* @__PURE__ */ React.createElement(Stat, { label: "Posats", value: eur(cur.cum, 0) }), /* @__PURE__ */ React.createElement(Stat, { label: "Valor", value: eur(cur.value, 0) }), /* @__PURE__ */ React.createElement(Stat, { label: "Rendiment", value: pct(simpleReturn), color: simpleReturn >= 0 ? T.gain : T.loss })), /* @__PURE__ */ React.createElement(GainBandChart, { rows: filtered.map((r) => {
       var _a2, _b, _c, _d;
       return {
         ...r,
@@ -1549,11 +1726,10 @@ function TabComparar({ data, rows, etfs, persist }) {
   if (valid.length < 2) return /* @__PURE__ */ React.createElement(Empty, { title: "Amb un parell de registres podr\xE0s comparar els teus ETF amb el dip\xF2sit o el compte remunerat." });
   const first = valid[0], last = valid[valid.length - 1];
   const days = (last.t - first.t) / DAY;
-  const twr = twrBetween(first.idx, last.idx);
-  const twrAnn = annualize(twr, days);
-  const equivRate = solveEquivalentRate(rows);
+  const fair = fairRows(rows);
+  const equivRate = days >= 25 ? solveEquivalentRate(fair) : null;
   const product = data.products.find((p) => p.id === sel) || data.products[0];
-  const sim = product ? simulateFixed(rows, product.rate) : null;
+  const sim = product ? simulateFixed(fair, product.rate) : null;
   const simFinal = sim ? sim[sim.length - 1].bal : null;
   const diff = simFinal != null ? last.total - simFinal : null;
   const addProduct = () => {
@@ -1566,8 +1742,15 @@ function TabComparar({ data, rows, etfs, persist }) {
     setSel(p.id);
   };
   const removeProduct = (id) => persist({ ...data, products: data.products.filter((p) => p.id !== id) });
-  return /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement(Card, null, /* @__PURE__ */ React.createElement("div", { style: { fontSize: 13, color: T.muted, textTransform: "none" } }, "La teva cartera, tradu\xEFda a TAE"), /* @__PURE__ */ React.createElement("div", { style: { fontFamily: FONT_NUM, fontSize: 34, fontWeight: 600, color: equivRate == null ? T.faint : equivRate >= 0 ? T.gain : T.loss, margin: "6px 0 4px", letterSpacing: "-.03em" } }, equivRate == null ? "\u2014" : `${nf(2).format(equivRate)} %`), /* @__PURE__ */ React.createElement("div", { style: { fontSize: 12.5, color: T.faint, lineHeight: 1.55 } }, "\xC9s el tipus que hauria hagut de tenir un dip\xF2sit perqu\xE8, amb exactament les mateixes aportacions i en les mateixes dates, acab\xE9s amb els mateixos ", eur(last.total, 0), " que tens ara.", product ? ` Comparaci\xF3 directa amb el ${nf(2).format(product.rate)} % de ${product.name}.` : ""), /* @__PURE__ */ React.createElement("div", { style: { height: 1, background: T.line, margin: "13px 0" } }), /* @__PURE__ */ React.createElement("div", { style: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14 } }, /* @__PURE__ */ React.createElement(Stat, { label: "Rendiment real", value: pct(twr), color: twr >= 0 ? T.gain : T.loss, sub: `en ${Math.round(days)} dies` }), /* @__PURE__ */ React.createElement(Stat, { label: "Equivalent anual", value: twrAnn == null ? "poc historial" : pct(twrAnn), color: twrAnn == null ? T.faint : twrAnn >= 0 ? T.gain : T.loss }))), /* @__PURE__ */ React.createElement(Card, null, /* @__PURE__ */ React.createElement("div", { style: { fontFamily: FONT_DISPLAY, fontSize: 19, fontWeight: 600, marginBottom: 10 } }, "Productes que comparo"), /* @__PURE__ */ React.createElement("div", { style: { display: "flex", flexDirection: "column", gap: 8 } }, data.products.map((p) => {
-    const s = simulateFixed(rows, p.rate);
+  return /* @__PURE__ */ React.createElement(React.Fragment, null, h(
+    Card,
+    null,
+    h(SectionTitle, { aside: `des del ${shortDate(first.date)}` }, "Si fos un compte, quin inter\xE8s donaria?"),
+    h("div", { style: { fontFamily: FONT_DISPLAY, fontSize: 38, fontWeight: 600, lineHeight: 1, color: equivRate == null ? T.faint : equivRate >= 0 ? T.gain : T.loss } }, equivRate == null ? "Encara \xE9s aviat" : `${nf(2).format(equivRate)} % anual`),
+    product && h("div", { style: { fontSize: 14, color: T.muted, marginTop: 6 } }, `${product.name} dona el ${nf(2).format(product.rate)} %.`),
+    h("div", { style: { fontSize: 12.5, color: T.faint, lineHeight: 1.55, marginTop: 10 } }, `Compta des del ${longDate(first.date)}, amb el que la cartera valia aquell dia i les aportacions que has fet despr\xE9s. El que ja guanyaves abans no hi entra. Amb pocs mesos, aquest n\xFAmero canvia molt.`)
+  ), /* @__PURE__ */ React.createElement(Card, null, /* @__PURE__ */ React.createElement("div", { style: { fontFamily: FONT_DISPLAY, fontSize: 19, fontWeight: 600, marginBottom: 10 } }, "Productes que comparo"), /* @__PURE__ */ React.createElement("div", { style: { display: "flex", flexDirection: "column", gap: 8 } }, data.products.map((p) => {
+    const s = simulateFixed(fair, p.rate);
     const fin = s[s.length - 1].bal;
     const d = last.total - fin;
     const active = p.id === sel;
@@ -1588,7 +1771,7 @@ function TabComparar({ data, rows, etfs, persist }) {
       },
       "Treure aquest producte"
     ));
-  })), /* @__PURE__ */ React.createElement("div", { style: { display: "flex", gap: 8, marginTop: 12, alignItems: "flex-end" } }, /* @__PURE__ */ React.createElement("div", { style: { flex: 2 } }, /* @__PURE__ */ React.createElement(Field, { label: "Producte nou", value: newName, onChange: setNewName, placeholder: "Dip\xF2sit Raisin", mono: false })), /* @__PURE__ */ React.createElement("div", { style: { flex: 1 } }, /* @__PURE__ */ React.createElement(Field, { label: "TAE", value: newRate, onChange: setNewRate, placeholder: "2,80", suffix: "%" })), /* @__PURE__ */ React.createElement(Btn, { kind: "flat", onClick: addProduct, style: { padding: "12px 14px" } }, "+"))), product && /* @__PURE__ */ React.createElement(Card, null, /* @__PURE__ */ React.createElement("div", { style: { fontFamily: FONT_DISPLAY, fontSize: 19, fontWeight: 600, marginBottom: 3 } }, "Els mateixos diners, als dos llocs"), /* @__PURE__ */ React.createElement("div", { style: { fontSize: 12, color: T.faint, marginBottom: 10 } }, "Cada aportaci\xF3 que has fet als ETF, posada el mateix dia a ", product.name, "."), /* @__PURE__ */ React.createElement(SimChart, { rows, sim, productName: product.name }), /* @__PURE__ */ React.createElement("div", { style: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14, marginTop: 12 } }, /* @__PURE__ */ React.createElement(Stat, { label: "Els teus ETF", value: eur(last.total, 0), color: T.text }), /* @__PURE__ */ React.createElement(Stat, { label: product.name, value: eur(simFinal, 0), color: T.amber })), /* @__PURE__ */ React.createElement("div", { style: {
+  })), /* @__PURE__ */ React.createElement("div", { style: { display: "flex", gap: 8, marginTop: 12, alignItems: "flex-end" } }, /* @__PURE__ */ React.createElement("div", { style: { flex: 2 } }, /* @__PURE__ */ React.createElement(Field, { label: "Producte nou", value: newName, onChange: setNewName, placeholder: "Dip\xF2sit Raisin", mono: false })), /* @__PURE__ */ React.createElement("div", { style: { flex: 1 } }, /* @__PURE__ */ React.createElement(Field, { label: "TAE", value: newRate, onChange: setNewRate, placeholder: "2,80", suffix: "%" })), /* @__PURE__ */ React.createElement(Btn, { kind: "flat", onClick: addProduct, style: { padding: "12px 14px" } }, "+"))), product && /* @__PURE__ */ React.createElement(Card, null, /* @__PURE__ */ React.createElement("div", { style: { fontFamily: FONT_DISPLAY, fontSize: 19, fontWeight: 600, marginBottom: 3 } }, "Els mateixos diners, als dos llocs"), /* @__PURE__ */ React.createElement("div", { style: { fontSize: 12, color: T.faint, marginBottom: 10 } }, "El que valia la cartera el primer dia registrat i cada aportaci\xF3 posterior, posats el mateix dia a ", product.name, "."), /* @__PURE__ */ React.createElement(SimChart, { rows: fair, sim, productName: product.name }), /* @__PURE__ */ React.createElement("div", { style: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14, marginTop: 12 } }, /* @__PURE__ */ React.createElement(Stat, { label: "Els teus ETF", value: eur(last.total, 0), color: T.text }), /* @__PURE__ */ React.createElement(Stat, { label: product.name, value: eur(simFinal, 0), color: T.amber })), /* @__PURE__ */ React.createElement("div", { style: {
     marginTop: 12,
     padding: 12,
     borderRadius: 3,
@@ -1680,7 +1863,8 @@ function TabAjustos({ data, rows, persist, flash, sync, setSync, persistent, syn
     delete s[date];
     const tomb = { ...data.tomb || {}, snaps: { ...(data.tomb || {}).snaps || {}, [date]: stamp() } };
     persist({ ...data, snapshots: s, tomb });
-    flash(`Registre del ${shortDate(date)} esborrat`, data);
+    const put = Object.values((data.snapshots[date] || {}).flows || {}).reduce((t, f) => t + Number(f || 0), 0);
+    flash(`Registre del ${shortDate(date)} esborrat${Math.abs(put) >= 1 ? `, amb ${eur(Math.abs(put), 0)} ${put > 0 ? "posats" : "retirats"}: ja no compten` : ""}`, data);
   };
   const payload = useMemo(() => JSON.stringify({ ...data, lastBackup: void 0 }, null, 1), [data]);
   const markSaved = (msg) => {
@@ -1886,7 +2070,7 @@ function TabAjustos({ data, rows, persist, flash, sync, setSync, persistent, syn
       h(ConfirmBtn, { small: false, onConfirm: wipe, label: "Segur? Toca per esborrar-ho tot", style: { width: "100%" } }, "Esborrar tots els ETF i registres"),
       note("Abans fa una c\xF2pia autom\xE0tica i atura la sincronitzaci\xF3, perqu\xE8 no s'esborri tamb\xE9 al Worker. El cash del Resum es conserva.")
     ),
-    h("div", { style: { textAlign: "center", color: T.faint, fontSize: 11, padding: "6px 0 10px", fontFamily: FONT_NUM } }, "seguiment-etf \xB7 v1.7")
+    h("div", { style: { textAlign: "center", color: T.faint, fontSize: 11, padding: "6px 0 10px", fontFamily: FONT_NUM } }, "seguiment-etf \xB7 v1.8")
   );
 }
 const stepNote = (t) => h("div", { style: { fontSize: 13.5, color: T.muted, lineHeight: 1.5, margin: "0 0 10px" } }, t);

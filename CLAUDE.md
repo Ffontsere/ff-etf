@@ -20,12 +20,16 @@ PWA personal d'en Francesc per seguir la seva cartera d'ETF. Adreça: https://ff
 - **Sincronia:** en dos sentits amb `base`, 409 i fusió; reintents en obrir l'app i en tornar la connexió.
 - **Càlculs:**
   - TWR per ETF i per cartera, descomptant aportacions (també en dies sense valor).
+  - A la vista, sempre diners: posat, valor i guany (€ i % sobre el posat, `moneySummary`). El TWR només s'usa als gràfics a base 100; no el tornis a posar com a xifra (confon en Francesc: pot ser negatiu guanyant diners).
+  - Comparar parteix del valor del primer dia registrat (`fairRows`), no del que s'havia posat abans.
   - `parseMoney` a tots els imports («2.035» = 2.035 €).
-  - Banda 70/30 amb la mateixa convenció que el bot: el desplegament pendent compta com a invertit (`pendingDeployment` aquí i al Worker).
+  - Resum: la xifra destacada és sempre la situació real d'avui; el pla només hi surt com a informació («Si segueixes el pla») i el consell de la banda només des de `bandFrom` i sobre xifres reals.
+  - Projecció 70/30 («Si segueixes el pla») amb la mateixa convenció que el bot: el desplegament pendent compta com a invertit (`pendingDeployment` aquí i al Worker).
+  - Seguiment del pla (`planStatus`, mateix codi al bot): compta les aportacions al Fidelity que consten al Registre, no les dates; correcció manual a `settings.planDone`. L'aportació és `planMonthly` (1.300 €): `deployMonthly` (750 €) surt del cash que ja hi ha i la resta és estalvi nou, que també fa créixer el total.
   - ETF venut: surt del valor des d'`archivedAt`. ETF afegit amb guany previ: `prior: true`, entra pel seu valor.
   - Comparar amb el compte remunerat d'Openbank (tipus configurable).
   - El registre automàtic del bot es va suprimir (24-12-2026). Els registres antics marcats `auto` es conserven i no sobreescriuen valors manuals.
-- **Registre:** en desar, només canvien els camps que s'han tocat.
+- **Registre:** en desar, només canvien els camps que s'han tocat. Un canvi del 8 % o més sense moviment avisa que pot faltar una aportació (`looksLikeFlow`); si hi ha aportacions posteriors a l'últim cash, el Resum avisa que el total les pot comptar dues vegades (`flowsAfterCash`).
 - **Service worker:** xarxa primer per a la pàgina, memòria cau de reserva; llibreries desades a `install`. Només s'esborren memòries cau `ff-etf-*` (altres apps comparteixen domini).
 - **Disseny:** sense mode fosc i sense aspecte de plantilla; mantén la línia de la v1.4 (Barlow, colors de canonades). Contrast 4,5:1 i `aria-label` a la navegació.
 - **Seguretat:** cap token al codi ni a la consola ni a les URL. Cap script ni font extern: tot a `lib/`. La CSP d'`index.html` només permet connectar amb el Worker `ff-agent`.
@@ -39,6 +43,7 @@ Ganxos de Claude Code (`.claude/settings.json` + `.claude/hooks/`): aturen commi
 2. Puja la versió de l'app i `CACHE` de `sw.js`.
 3. `npm test` (cal `npm install` la primera vegada) ha d'acabar amb 0 errors. GitHub Actions («Proves») les repeteix a cada push.
    - `tests/calculs.test.mjs`: `parseMoney`, TWR per ETF i per cartera (aportacions en dies sense valor), anualització, tipus equivalent al compte remunerat, part segura i banda 70/30, migració i validació de còpies.
+   - `tests/xifres.test.mjs`: 3.000 carteres inventades calculades per l'app i per un segon mètode sense codi compartit. Si toques un càlcul que es mostra, afegeix-l'hi.
    - `tests/sync.test.mjs`: fusió amb el Worker (`auto` del bot vs manual, esborrats, participacions, liquiditat).
    - `tests/smoke.test.mjs`: Playwright amb **dades inventades** (mai les reals): càrrega, totes les pestanyes sense errors de consola, banda, una edició, un esborrat amb desfer i una restauració. Qualsevol petició externa fa fallar la prova. Playwright és a `package.json`; el navegador s'instal·la un cop amb `npx playwright install chromium`.
    - Càlcul nou o tocat: afegeix-ne el cas (`tests/load-app.mjs` carrega funcions d'`index.html` pel nom, sense DOM).
