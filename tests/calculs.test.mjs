@@ -6,7 +6,7 @@ import { loadApp } from './load-app.mjs';
 const A = loadApp([
   'DAY', 'ts', 'parseNum', 'parseMoney', 'buildTimeline', 'twrBetween', 'annualize', 'simulateFixed',
   'solveEquivalentRate', 'CASH_DEFAULT', 'latestCash', 'cashAt', 'splitBuckets', 'summarize',
-  'DEPLOY', 'pendingDeployment', 'longTermSplit',
+  'DEPLOY', 'pendingDeployment', 'planStatus', 'moneySummary', 'fairRows', 'longTermSplit',
   'uid', 'OPENBANK', 'MIGRATION', 'migrate', 'ISO_DAY', 'validateData',
 ]);
 const near = (a, b, eps = 1e-9) => assert.ok(Math.abs(a - b) < eps, `${a} ≠ ${b}`);
@@ -140,7 +140,50 @@ test('desplegament pendent: mateix criteri que el bot', () => {
   assert.deepEqual(['2026-11-01', '2026-11-02', '2026-12-24', '2027-01-03', '2027-01-04', '2027-10-03', '2027-10-04'].map(left), [12, 11, 10, 10, 9, 1, 0]);
   const st = { deployMonthly: 750 };
   const x = A.longTermSplit({ invested: 6000, safe: 14000, bonds: 0 }, st, '2027-01-11');
-  assert.deepEqual({ ...x }, { left: 9, pending: 6750, invested: 12750, safe: 7250, total: 20000 }); // 36,3 % segur, com el bot
+  assert.deepEqual({ ...x }, { left: 9, pending: 6750, fresh: 0, invested: 12750, safe: 7250, total: 20000 });
   assert.equal(A.longTermSplit({ invested: 0, safe: 3000, bonds: 1000 }, st, '2027-01-11').pending, 2000, 'mai més que el cash');
+  const y = A.longTermSplit({ invested: 6000, safe: 14000, bonds: 0 }, { planMonthly: 1300, deployMonthly: 750 }, '2027-01-11');
+  assert.deepEqual([y.pending, y.fresh, y.invested, y.safe, y.total], [6750, 4950, 17700, 7250, 24950], 'els 1.300 €: 750 del cash i 550 d\'estalvi nou');
   assert.equal(A.longTermSplit({ invested: 1, safe: 1, bonds: 0 }, { deployMonthly: 0 }, '2027-01-11').pending, 0);
+});
+
+test('posat, valor i guany: el guany previ es veu a part i els períodes quadren', () => {
+  // 100 € de guany abans de registrar; després la cartera baixa un 1 % i s'hi posen 5.000 €
+  const r = rows({
+    '2026-08-15': { values: { a: 2100 }, flows: { a: 2000 } },
+    '2026-11-02': { values: { a: 7079 }, flows: { a: 5000 } },
+    '2026-12-24': { values: { a: 7090 }, flows: {} },
+  }, [{ id: 'a', ticker: 'A' }]);
+  const tot = A.moneySummary(r, true);
+  assert.deepEqual([tot.put, tot.value, tot.gain, tot.before, tot.since], [7000, 7090, 90, 100, -10]);
+  near(tot.pct, 90 / 7000);
+  assert.deepEqual([...tot.series.map((x) => x.gain)], [100, 79, 90]);
+  assert.ok(r[2].idx < r[0].idx, 'el cas que confonia: guanyes diners i el rendiment surt negatiu');
+  const per = A.moneySummary(r, false);
+  assert.deepEqual([per.start, per.added, per.put, per.gain], [2100, 5000, 7100, -10]);
+  assert.equal(per.series.at(-1).gain, per.gain);
+  // comparació amb un compte: parteix del valor del primer dia, i el tipus té el mateix signe que el guany des de llavors
+  const f = A.fairRows(r);
+  assert.deepEqual([...f.map((x) => x.flow)], [2100, 5000, 0]);
+  assert.ok(A.solveEquivalentRate(f) < 0);
+  near(A.simulateFixed(f, 0).at(-1).bal, 7100);
+});
+
+test('seguiment del pla: compta el que consta al Registre, no el que tocaria per data', () => {
+  const P = (flows, today, planDone) => {
+    const snapshots = Object.fromEntries(Object.entries(flows).map(([d, f]) => [d, { values: {}, flows: { f } }]));
+    const p = A.planStatus({ etfs: [{ id: 'w', ticker: 'IWDA', name: 'Core MSCI World' }, { id: 'f', ticker: 'FIDELITY', name: 'MSCI World Index' }], snapshots, settings: { planDone } }, 1300, today);
+    return [p.done, p.left, p.late.map((m) => m.key).join()];
+  };
+  assert.deepEqual(P({ '2026-11-03': 1250, '2026-12-02': 1250 }, '2026-12-25'), [2, 10, '']);
+  assert.deepEqual(P({ '2026-11-03': 1250 }, '2026-12-25'), [1, 11, '2026-12'], 'una de saltada no es dona per feta');
+  assert.deepEqual(P({ '2026-12-10': 2500 }, '2026-12-25'), [2, 10, ''], 'dos mesos junts el primer dia');
+  assert.deepEqual(P({ '2026-12-10': 1250 }, '2026-12-25'), [1, 11, '2026-11']);
+  assert.deepEqual(P({ '2026-11-03': 1250, '2027-01-02': 1250 }, '2027-01-03'), [2, 10, ''], 'la de desembre apuntada tard, abans que toqui la de gener');
+  assert.deepEqual(P({ '2026-11-03': 1250, '2026-12-02': 300 }, '2026-12-25'), [1, 11, '2026-12'], 'un import petit no és l\'aportació');
+  assert.deepEqual(P({ '2026-11-03': 1250 }, '2026-12-25', { '2026-12': true }), [2, 10, '']);
+  assert.deepEqual(P({ '2026-11-03': 1250 }, '2026-12-25', { '2026-11': false }), [0, 12, '2026-11,2026-12']);
+  assert.deepEqual(P({ '2026-10-20': 1000 }, '2026-10-25'), [0, 12, ''], 'abans del pla no compta');
+  assert.equal(A.planStatus({ etfs: [], snapshots: {} }, 750, '2026-12-25'), null);
+  assert.equal(A.planStatus({ etfs: [{ id: 'f', ticker: 'FIDELITY' }], snapshots: {} }, 0, '2026-12-25'), null, 'sense pla');
 });
