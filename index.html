@@ -34,7 +34,7 @@ if (!window.React || !window.Recharts) {
 }
 </script>
 <script>
-const { useState, useEffect, useMemo, useRef } = React;
+const { useState, useEffect, useLayoutEffect, useMemo, useRef } = React;
 const {
   ComposedChart,
   LineChart,
@@ -381,24 +381,79 @@ function Btn({ children, onClick, kind = "primary", small, disabled, style }) {
     children
   );
 }
+// Punt de milers als camps d'import: «35019,24» → «35.019,24». Sempre es refà sencer: un punt mal col·locat canviaria l'import.
+const groupMoney = (t) => {
+  const m = String(t).match(/^([-\u2212]?)(\d*)(,\d*)?$/);
+  if (!m) return String(t);
+  return m[1] + m[2].replace(/^0+(?=\d)/, "").replace(/\B(?=(\d{3})+$)/g, ".") + (m[3] || "");
+};
+const isGrouped = (t) => groupMoney(String(t).replace(/\./g, "")) === String(t);
+// Què ha de quedar escrit després d'una tecla. «prev» és el text d'abans i «raw» el que ha deixat el teclat.
+function typeMoney(prev, raw) {
+  let a = 0, b = 0;
+  while (a < prev.length && a < raw.length && prev[a] === raw[a]) a++;
+  while (b < prev.length - a && b < raw.length - a && prev[prev.length - 1 - b] === raw[raw.length - 1 - b]) b++;
+  const added = raw.slice(a, raw.length - b);
+  if (added === "." && isGrouped(prev)) {
+    if (prev.includes(",")) return prev;
+    // Amb els milers ja separats, un punt nou només pot ser el decimal.
+    if (prev.includes(".")) return groupMoney((raw.slice(0, a).replace(/\./g, "")) + "," + raw.slice(a + 1).replace(/\./g, ""));
+    return raw;
+  }
+  if (added.length > 1 && /[.,]/.test(added)) {
+    const n = parseMoney(raw);
+    return n == null ? raw : cashText(n);
+  }
+  return isGrouped(prev) ? groupMoney(raw.replace(/\./g, "")) : raw;
+}
 function Field({ label, value, onChange, placeholder, suffix, mono = true, type = "text" }) {
-  return /* @__PURE__ */ React.createElement("label", { style: { display: "block" } }, /* @__PURE__ */ React.createElement("div", { style: { fontSize: 13, color: T.muted, marginBottom: 4 } }, label), /* @__PURE__ */ React.createElement("div", { style: { position: "relative" } }, /* @__PURE__ */ React.createElement(
+  const money = suffix === "\u20AC";
+  const input = useRef(null), caret = useRef(null);
+  useLayoutEffect(() => {
+    if (caret.current == null || !input.current) return;
+    // El cursor es queda darrere de les mateixes xifres, encara que s'hagi mogut un punt.
+    let left = caret.current, i = 0;
+    const t = input.current.value;
+    while (i < t.length && left > 0) if (t[i++] !== ".") left--;
+    caret.current = null;
+    input.current.setSelectionRange(i, i);
+  });
+  const change = (e) => {
+    const raw = e.target.value;
+    if (!money) return onChange(raw);
+    const at = e.target.selectionStart == null ? raw.length : e.target.selectionStart;
+    const next = typeMoney(String(value || ""), raw);
+    const dotAsComma = raw[at - 1] === "." && next.includes(",") && !raw.includes(",");
+    caret.current = next === raw ? null : raw.slice(0, at).replace(/\./g, "").length + (dotAsComma ? 1 : 0);
+    onChange(next);
+  };
+  const blur = () => {
+    const t = String(value || "");
+    if (!money || !t || isGrouped(t)) return;
+    const n = parseMoney(t);
+    if (n != null) onChange(cashText(n));
+  };
+  return /* @__PURE__ */ React.createElement("label", { style: { display: "flex", flexDirection: "column", justifyContent: "flex-end", minWidth: 0 } }, /* @__PURE__ */ React.createElement("div", { style: { fontSize: 13, color: T.muted, marginBottom: 4 } }, label), /* @__PURE__ */ React.createElement("div", { style: { position: "relative" } }, /* @__PURE__ */ React.createElement(
     "input",
     {
       type,
       inputMode: mono ? "decimal" : void 0,
       value,
       placeholder,
-      onChange: (e) => onChange(e.target.value),
+      ref: input,
+      onChange: change,
+      onBlur: blur,
       style: {
+        display: "block",
         width: "100%",
+        height: 46,
         boxSizing: "border-box",
         background: T.ink,
         border: "none",
         borderBottom: `1.5px solid ${T.text}`,
         borderRadius: "3px 3px 0 0",
         color: T.text,
-        padding: "11px 36px 10px 10px",
+        padding: type === "date" ? "0 10px" : "0 36px 0 10px",
         fontSize: 18,
         fontFamily: mono ? FONT_NUM : FONT_UI,
         outline: "none"
@@ -950,7 +1005,7 @@ function WealthChart({ series }) {
     h("div", { style: { marginTop: 6 } }, [...keys].reverse().map(([k, n]) => h(Chip, { key: k, color: BUCKET[k], label: n })))
   );
 }
-const cashText = (n) => n == null ? "" : String(n).replace(".", ",");
+const cashText = (n) => n == null ? "" : groupMoney(String(Math.round(Number(n) * 1e4) / 1e4).replace(".", ","));
 const SectionTitle = ({ children, aside }) => h("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 10, marginBottom: 12 } }, h("div", { style: { fontFamily: FONT_DISPLAY, fontSize: 19, fontWeight: 600, letterSpacing: ".01em" } }, children), aside && h("div", { style: { fontSize: 12.5, color: T.faint } }, aside));
 const monthName = (key, o = { month: "long" }) => new Date(key + "-15T12:00:00Z").toLocaleDateString("ca-ES", { ...o, timeZone: "UTC" });
 function PlanTrack({ plan, monthly, onToggle }) {
@@ -977,7 +1032,7 @@ function PlanTrack({ plan, monthly, onToggle }) {
         h("span", { style: { display: "block", fontSize: 11, color: T.faint, marginTop: 3 } }, monthName(m.key, { month: "narrow" }).toUpperCase()));
     })),
     h("div", { style: { fontSize: 13, color: T.muted, lineHeight: 1.5, marginTop: 6 } },
-      edit ? "Toca un mes per marcar-lo com a fet o no fet. No canvia cap import. Si deixes el pla, posa 0 a l'aportació al Fidelity, a Ajustos." : [
+      edit ? "Toca un mes per marcar-lo com a fet o no fet. No canvia cap import. Si deixes el pla, posa 0 a «Fidelity, cada mes», a Ajustos." : [
         now.length > 0 && h("div", { key: "n" }, `Toca apuntar al Registre l'aportació ${/^[ao]/.test(names(now)) ? "d'" : "de "}${names(now)}, si ja s'ha fet.`),
         old.length > 0 && h("div", { key: "o", style: { color: T.amber } }, `No ${old.length === 1 ? "consta" : "consten"} al Registre: ${names(old)}.`)
       ])
@@ -1104,7 +1159,7 @@ function TabResum({ data, rows, persist, flash }) {
       Card,
       null,
       h(SectionTitle, null, "Actualitzar el cash"),
-      h("div", { style: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14 } }, field("Saldo d'Openbank", "openbank"), field("Cash a Trade Republic", "tr"), field("D'Openbank, el cotxe", "car"), field("D'Openbank, l'emerg\xE8ncia", "emergency")),
+      h("div", { style: { display: "grid", gridTemplateColumns: "minmax(0, 1fr) minmax(0, 1fr)", gap: 14 } }, field("Saldo d'Openbank", "openbank"), field("Cash a Trade Republic", "tr"), field("D'Openbank, el cotxe", "car"), field("D'Openbank, l'emerg\xE8ncia", "emergency")),
       h(Btn, { onClick: save, style: { width: "100%", marginTop: 14 } }, "Desar el cash"),
       h("div", { style: { display: "flex", gap: 8, marginTop: 18, alignItems: "flex-end" } }, h("div", { style: { flex: 1 } }, h(Field, { label: "Paga o bonus per al cotxe", value: income, onChange: setIncome, suffix: "€", placeholder: "1.300" })), h(Btn, { kind: "ghost", onClick: addIncome }, "Sumar")),
       note("Quan arribi una paga, actualitza primer el saldo d'Openbank i despr\xE9s suma-la al cotxe.")
@@ -1130,13 +1185,13 @@ function GoalsCard({ data, persist, flash }) {
     h(SectionTitle, null, "Objectius i tipus"),
     h(
       "div",
-      { style: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14 } },
+      { style: { display: "grid", gridTemplateColumns: "minmax(0, 1fr) minmax(0, 1fr)", gap: 14 } },
       h(Field, { label: "Objectiu del cotxe", value: f.car, onChange: set("car"), suffix: "€" }),
       h(Field, { label: "Tipus d'Openbank", value: f.rate, onChange: set("rate"), suffix: "%" }),
       h(Field, { label: "Part segura objectiu", value: f.target, onChange: set("target"), suffix: "%" }),
       h(Field, { label: "Banda s'aplica des de", value: f.from, onChange: set("from"), mono: false, type: "date" }),
-      h(Field, { label: "Aportaci\xF3 al Fidelity, al mes", value: f.plan, onChange: set("plan"), suffix: "\u20AC" }),
-      h(Field, { label: "D'aquesta, del cash que ja tens", value: f.dep, onChange: set("dep"), suffix: "\u20AC" }),
+      h(Field, { label: "Fidelity, cada mes", value: f.plan, onChange: set("plan"), suffix: "\u20AC" }),
+      h(Field, { label: "Part que surt del cash", value: f.dep, onChange: set("dep"), suffix: "\u20AC" }),
       h(Field, { label: "Banda, m\xEDnim", value: f.lo, onChange: set("lo"), suffix: "%" }),
       h(Field, { label: "Banda, m\xE0xim", value: f.hi, onChange: set("hi"), suffix: "%" })
     ),
@@ -1473,9 +1528,9 @@ function TabRegistre({ data, rows, etfs, persist, flash }) {
         continue;
       }
       const v = (snap.values || {})[e.id], f = (snap.flows || {})[e.id];
-      if (v != null) nv[e.id] = String(v).replace(".", ",");
+      if (v != null) nv[e.id] = cashText(v);
       if (f) {
-        nf2[e.id] = String(f).replace(".", ",");
+        nf2[e.id] = cashText(f);
         of[e.id] = true;
       }
     }
@@ -1771,7 +1826,7 @@ function TabComparar({ data, rows, etfs, persist }) {
       },
       "Treure aquest producte"
     ));
-  })), /* @__PURE__ */ React.createElement("div", { style: { display: "flex", gap: 8, marginTop: 12, alignItems: "flex-end" } }, /* @__PURE__ */ React.createElement("div", { style: { flex: 2 } }, /* @__PURE__ */ React.createElement(Field, { label: "Producte nou", value: newName, onChange: setNewName, placeholder: "Dip\xF2sit Raisin", mono: false })), /* @__PURE__ */ React.createElement("div", { style: { flex: 1 } }, /* @__PURE__ */ React.createElement(Field, { label: "TAE", value: newRate, onChange: setNewRate, placeholder: "2,80", suffix: "%" })), /* @__PURE__ */ React.createElement(Btn, { kind: "flat", onClick: addProduct, style: { padding: "12px 14px" } }, "+"))), product && /* @__PURE__ */ React.createElement(Card, null, /* @__PURE__ */ React.createElement("div", { style: { fontFamily: FONT_DISPLAY, fontSize: 19, fontWeight: 600, marginBottom: 3 } }, "Els mateixos diners, als dos llocs"), /* @__PURE__ */ React.createElement("div", { style: { fontSize: 12, color: T.faint, marginBottom: 10 } }, "El que valia la cartera el primer dia registrat i cada aportaci\xF3 posterior, posats el mateix dia a ", product.name, "."), /* @__PURE__ */ React.createElement(SimChart, { rows: fair, sim, productName: product.name }), /* @__PURE__ */ React.createElement("div", { style: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14, marginTop: 12 } }, /* @__PURE__ */ React.createElement(Stat, { label: "Els teus ETF", value: eur(last.total, 0), color: T.text }), /* @__PURE__ */ React.createElement(Stat, { label: product.name, value: eur(simFinal, 0), color: T.amber })), /* @__PURE__ */ React.createElement("div", { style: {
+  })), /* @__PURE__ */ React.createElement("div", { style: { display: "flex", gap: 8, marginTop: 12, alignItems: "flex-end" } }, /* @__PURE__ */ React.createElement("div", { style: { flex: 2 } }, /* @__PURE__ */ React.createElement(Field, { label: "Producte nou", value: newName, onChange: setNewName, placeholder: "Dip\xF2sit Raisin", mono: false })), /* @__PURE__ */ React.createElement("div", { style: { flex: 1 } }, /* @__PURE__ */ React.createElement(Field, { label: "TAE", value: newRate, onChange: setNewRate, placeholder: "2,80", suffix: "%" })), /* @__PURE__ */ React.createElement(Btn, { kind: "flat", onClick: addProduct, style: { padding: "12px 14px" } }, "+"))), product && /* @__PURE__ */ React.createElement(Card, null, /* @__PURE__ */ React.createElement("div", { style: { fontFamily: FONT_DISPLAY, fontSize: 19, fontWeight: 600, marginBottom: 3 } }, "Els mateixos diners, als dos llocs"), /* @__PURE__ */ React.createElement("div", { style: { fontSize: 12, color: T.faint, marginBottom: 10 } }, "El que valia la cartera el primer dia registrat i cada aportaci\xF3 posterior, posats el mateix dia a ", product.name, "."), /* @__PURE__ */ React.createElement(SimChart, { rows: fair, sim, productName: product.name }), /* @__PURE__ */ React.createElement("div", { style: { display: "grid", gridTemplateColumns: "minmax(0, 1fr) minmax(0, 1fr)", gap: 14, marginTop: 12 } }, /* @__PURE__ */ React.createElement(Stat, { label: "Els teus ETF", value: eur(last.total, 0), color: T.text }), /* @__PURE__ */ React.createElement(Stat, { label: product.name, value: eur(simFinal, 0), color: T.amber })), /* @__PURE__ */ React.createElement("div", { style: {
     marginTop: 12,
     padding: 12,
     borderRadius: 3,
@@ -2070,7 +2125,7 @@ function TabAjustos({ data, rows, persist, flash, sync, setSync, persistent, syn
       h(ConfirmBtn, { small: false, onConfirm: wipe, label: "Segur? Toca per esborrar-ho tot", style: { width: "100%" } }, "Esborrar tots els ETF i registres"),
       note("Abans fa una c\xF2pia autom\xE0tica i atura la sincronitzaci\xF3, perqu\xE8 no s'esborri tamb\xE9 al Worker. El cash del Resum es conserva.")
     ),
-    h("div", { style: { textAlign: "center", color: T.faint, fontSize: 11, padding: "6px 0 10px", fontFamily: FONT_NUM } }, "seguiment-etf \xB7 v1.8")
+    h("div", { style: { textAlign: "center", color: T.faint, fontSize: 11, padding: "6px 0 10px", fontFamily: FONT_NUM } }, "seguiment-etf \xB7 v1.8.1")
   );
 }
 const stepNote = (t) => h("div", { style: { fontSize: 13.5, color: T.muted, lineHeight: 1.5, margin: "0 0 10px" } }, t);

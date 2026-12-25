@@ -3,7 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import * as loader from "./load-app.mjs";
 const loadApp = loader.loadApp || loader.default;
-const A = loadApp(["nf", "eur", "DAY", "ts", "todayISO", "shortDate", "buildTimeline", "simulateFixed", "moneySummary", "fairRows", "parseNum", "parseMoney"]);
+const A = loadApp(["nf", "eur", "DAY", "ts", "todayISO", "shortDate", "buildTimeline", "simulateFixed", "moneySummary", "fairRows", "parseNum", "parseMoney", "groupMoney", "isGrouped", "typeMoney", "cashText"]);
 
 let seed = 20261225;
 const rnd = () => {
@@ -99,4 +99,24 @@ test("parseMoney: milers amb signe, format anglès i textos que no són un impor
   const casos = { "-2.035": -2035, "-2.035,50": -2035.5, "1,234.56": 1234.56, "0.350": 0.35, "2.035": 2035, "2035,5": 2035.5, "1.300.000": 1300000 };
   for (const [t, n] of Object.entries(casos)) assert.equal(A.parseMoney(t), n, t);
   for (const t of ["12abc", "1.23,4", ""]) assert.equal(A.parseMoney(t), null, t);
+});
+
+test("camps d'import: 20.000 imports escrits tecla a tecla, i esborrats, es llegeixen bé", () => {
+  for (let n = 0; n < 20000; n++) {
+    const x = cents(rnd() * 10 ** (1 + Math.floor(rnd() * 6))) * (rnd() < 0.2 ? -1 : 1);
+    const pla = String(x).replace(".", ",");
+    for (const t of [pla, pla.replace(",", ".")]) {
+      if (t.includes(".") && /\.\d{3}$/.test(t)) continue;
+      let v = "";
+      for (const c of t) v = A.typeMoney(v, v + c);
+      assert.equal(A.parseMoney(v), x, `${t} → ${v}`);
+    }
+    let v = A.cashText(x);
+    assert.equal(A.parseMoney(v), x, v);
+    const enter = v.split(",")[0];
+    if (enter.replace(/\D/g, "").length > 1) {
+      const w = A.typeMoney(enter, enter.slice(0, -1));
+      assert.equal(A.parseMoney(w), Number(enter.replace(/\./g, "").slice(0, -1)), `esborrar l'última xifra de ${enter} → ${w}`);
+    }
+  }
 });

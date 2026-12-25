@@ -184,6 +184,57 @@ t('avisos: cash endarrerit després d\'una aportació i aportació que falta apu
   await b.page.close();
 });
 
+t('camps en dues columnes: mateixa amplada i alçada, i res tallat', async () => {
+  const { page, tab } = await open();
+  for (const width of [340, 390, 430]) {
+    await page.setViewportSize({ width, height: 860 });
+    for (const [pestanya, boto] of [['Resum', 'Desar el cash'], ['Ajustos', 'Desar els objectius']]) {
+      await tab(pestanya);
+      const files = await page.getByRole('button', { name: boto }).evaluate((b) => [...b.previousElementSibling.querySelectorAll('input')].map((x) => {
+        const r = x.getBoundingClientRect();
+        return { y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height), tallat: x.type !== 'date' && x.scrollWidth > x.clientWidth };
+      }));
+      assert.ok(files.length >= 4);
+      for (let k = 0; k + 1 < files.length; k += 2) assert.deepEqual(files[k], files[k + 1], `${pestanya} a ${width} px, fila ${k / 2 + 1}`);
+      assert.ok(files.every((f) => !f.tallat && f.w === files[0].w));
+    }
+  }
+  await page.close();
+});
+
+t('imports: el punt de milers es col·loca sol en escriure, corregir i esborrar', async () => {
+  const { page, tab, stored } = await open();
+  await tab('Resum');
+  const c = page.getByLabel("Saldo d'Openbank");
+  assert.equal(await c.inputValue(), '30.000');
+  const escriu = async (t) => { await c.fill(''); await c.pressSequentially(t); return c.inputValue(); };
+  assert.equal(await escriu('35019,24'), '35.019,24');
+  assert.equal(await escriu('35.019,24'), '35.019,24');
+  assert.equal(await escriu('35019.24'), '35.019,24', 'teclat amb punt decimal');
+  assert.equal(await escriu('2.035'), '2.035');
+  assert.equal(await escriu('1234567'), '1.234.567');
+  await escriu('40000');
+  await c.press('Backspace');
+  assert.equal(await c.inputValue(), '4.000', 'mai «40.00», que serien 40 €');
+  await c.pressSequentially('55');
+  assert.equal(await c.inputValue(), '400.055');
+  await escriu('35019,24');
+  await c.press('Home'); await c.press('ArrowRight');
+  await c.pressSequentially('9');
+  assert.equal(await c.inputValue(), '395.019,24', 'corregir pel mig');
+  await c.press('Backspace');
+  assert.equal(await c.inputValue(), '35.019,24');
+  await escriu('350.5');
+  await c.blur();
+  assert.equal(await c.inputValue(), '350,5');
+  await escriu('35019,24');
+  await page.getByRole('button', { name: 'Desar el cash' }).click();
+  const h = (await stored()).cash.history;
+  assert.equal(h[Object.keys(h).sort().pop()].openbank, 35019.24);
+  assert.equal(await c.inputValue(), '35.019,24');
+  await page.close();
+});
+
 t('registre: les dades que arriben del Worker refresquen el formulari i no es perden en desar', async () => {
   const { page, stored, tab, wk } = await open(FAKE, { remote: { updated: 'v1', data: FAKE } });
   await tab('Registre');
@@ -193,7 +244,7 @@ t('registre: les dades que arriben del Worker refresquen el formulari i no es pe
   nou.snapshots[dia()] = { values: { f: 63500, v: 9200 }, flows: { v: 50 }, at: new Date().toISOString() };
   wk.remote = { updated: 'v2', data: nou };
   await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
-  await page.waitForFunction(() => document.querySelectorAll('main input[inputmode=decimal]')[1].value === '9200');
+  await page.waitForFunction(() => document.querySelectorAll('main input[inputmode=decimal]')[1].value === '9.200');
   assert.equal(await camp(page, 0).inputValue(), '64.000', 'el que estaves escrivint es respecta');
   await desa(page);
   await page.waitForTimeout(2200);
@@ -223,7 +274,7 @@ t('registre: compara amb el dia anterior, no amb el mateix dia', async () => {
   d.snapshots[dia()] = { values: { f: 63500, v: 9200 }, flows: {} };
   const { page, tab } = await open(d);
   await tab('Registre');
-  await page.waitForFunction(() => document.querySelector('main input[inputmode=decimal]')?.value === '63500'); // els camps s'omplen just després d'obrir la pestanya
+  await page.waitForFunction(() => document.querySelector('main input[inputmode=decimal]')?.value === '63.500'); // els camps s'omplen just després d'obrir la pestanya
   const txt = await page.innerText('main');
   assert.match(txt, /el 01\/11: 63\.000,00/);
   assert.match(txt, /\+500,00\s*€ respecte al registre anterior/);
@@ -274,12 +325,12 @@ t('afegir un ETF amb guany previ no crea un guany fals del dia', async () => {
 t('objectius: es desa el pla mensual i la part que surt del cash', async () => {
   const { page, tab, stored } = await open();
   await tab('Ajustos');
-  assert.equal(await page.getByLabel('Aportació al Fidelity, al mes').inputValue(), '1300');
-  await page.getByLabel('Aportació al Fidelity, al mes').fill('1.400');
-  await page.getByLabel("D'aquesta, del cash que ja tens").fill('1.500');
+  assert.equal(await page.getByLabel('Fidelity, cada mes').inputValue(), '1.300');
+  await page.getByLabel('Fidelity, cada mes').fill('1.400');
+  await page.getByLabel('Part que surt del cash').fill('1.500');
   await page.getByRole('button', { name: 'Desar els objectius' }).click();
   assert.equal((await stored()).settings?.planMonthly, undefined, 'més cash que aportació: no es desa');
-  await page.getByLabel("D'aquesta, del cash que ja tens").fill('800');
+  await page.getByLabel('Part que surt del cash').fill('800');
   await page.getByRole('button', { name: 'Desar els objectius' }).click();
   const st = (await stored()).settings;
   assert.deepEqual([st.planMonthly, st.deployMonthly], [1400, 800]);
