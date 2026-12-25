@@ -223,6 +223,7 @@ t('registre: compara amb el dia anterior, no amb el mateix dia', async () => {
   d.snapshots[dia()] = { values: { f: 63500, v: 9200 }, flows: {} };
   const { page, tab } = await open(d);
   await tab('Registre');
+  await page.waitForFunction(() => document.querySelector('main input[inputmode=decimal]')?.value === '63500'); // els camps s'omplen just després d'obrir la pestanya
   const txt = await page.innerText('main');
   assert.match(txt, /el 01\/11: 63\.000,00/);
   assert.match(txt, /\+500,00\s*€ respecte al registre anterior/);
