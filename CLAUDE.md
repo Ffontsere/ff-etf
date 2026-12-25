@@ -22,7 +22,7 @@ PWA personal d'en Francesc per seguir la seva cartera d'ETF. Adreça: https://ff
   - TWR per ETF i per cartera, descomptant aportacions (també en dies sense valor).
   - A la vista, sempre diners: posat, valor i guany (€ i % sobre el posat, `moneySummary`). El TWR només s'usa als gràfics a base 100; no el tornis a posar com a xifra (confon en Francesc: pot ser negatiu guanyant diners).
   - Comparar parteix del valor del primer dia registrat (`fairRows`), no del que s'havia posat abans.
-  - `parseMoney` a tots els imports («2.035» = 2.035 €).
+  - `parseMoney` a tots els imports («2.035» = 2.035 €). Els camps en € (`Field` amb sufix «€») posen el punt de milers mentre s'escriu (`typeMoney`); per omplir-los, sempre `cashText`.
   - Resum: la xifra destacada és sempre la situació real d'avui; el pla només hi surt com a informació («Si segueixes el pla») i el consell de la banda només des de `bandFrom` i sobre xifres reals.
   - Projecció 70/30 («Si segueixes el pla») amb la mateixa convenció que el bot: el desplegament pendent compta com a invertit (`pendingDeployment` aquí i al Worker).
   - Seguiment del pla (`planStatus`, mateix codi al bot): compta les aportacions al Fidelity que consten al Registre, no les dates; correcció manual a `settings.planDone`. L'aportació és `planMonthly` (1.300 €): `deployMonthly` (750 €) surt del cash que ja hi ha i la resta és estalvi nou, que també fa créixer el total.
