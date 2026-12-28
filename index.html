@@ -911,6 +911,8 @@ function summarize(data, rows) {
   const b = splitBuckets(data, last, c);
   return { c, ...b, short: c.openbank != null && (c.openbank || 0) < c.emergency + c.car, etfDate: last ? last.date : null };
 }
+// Diners posats en fons i ETF (sense el Vanguard). Els venuts també hi compten: el que s'hi va guanyar o perdre no ha de desaparèixer.
+const investedPut = (data, row) => data.etfs.reduce((t, e) => t + (row && row.per[e.id] && !/vanguard/i.test(`${e.ticker} ${e.name}`) ? row.per[e.id].cum : 0), 0);
 // Diners posats als ETF després de l'últim cop que es va actualitzar el cash: mentre no s'actualitzi, el total els compta dues vegades.
 const flowsAfterCash = (data) => {
   const d = latestCash(data).date;
@@ -1076,8 +1078,7 @@ function TabResum({ data, rows, persist, flash }) {
   const moved = flowsAfterCash(data);
   const share = (v) => s.total > 0 ? v / s.total : 0;
   const lr = [...rows].reverse().find((r) => r.total != null);
-  let put = 0;
-  if (lr) for (const e of data.etfs) if (!e.archived && !/vanguard/i.test(`${e.ticker} ${e.name}`) && lr.per[e.id]) put += lr.per[e.id].cum;
+  const put = investedPut(data, lr);
   const won = s.invested - put;
   const investedText = put > 0 ? h(React.Fragment, null, `Hi has posat ${eur(put, 0)} \xB7 `, h("span", { style: { color: won >= 0 ? T.gain : T.loss, fontWeight: 600 } }, `${won >= 0 ? "guanyes" : "perds"} ${eur(Math.abs(won), 0)}`)) : "ETF i fons Fidelity";
   const parts = [
@@ -2125,7 +2126,7 @@ function TabAjustos({ data, rows, persist, flash, sync, setSync, persistent, syn
       h(ConfirmBtn, { small: false, onConfirm: wipe, label: "Segur? Toca per esborrar-ho tot", style: { width: "100%" } }, "Esborrar tots els ETF i registres"),
       note("Abans fa una c\xF2pia autom\xE0tica i atura la sincronitzaci\xF3, perqu\xE8 no s'esborri tamb\xE9 al Worker. El cash del Resum es conserva.")
     ),
-    h("div", { style: { textAlign: "center", color: T.faint, fontSize: 11, padding: "6px 0 10px", fontFamily: FONT_NUM } }, "seguiment-etf \xB7 v1.8.1")
+    h("div", { style: { textAlign: "center", color: T.faint, fontSize: 11, padding: "6px 0 10px", fontFamily: FONT_NUM } }, "seguiment-etf \xB7 v1.8.2")
   );
 }
 const stepNote = (t) => h("div", { style: { fontSize: 13.5, color: T.muted, lineHeight: 1.5, margin: "0 0 10px" } }, t);
