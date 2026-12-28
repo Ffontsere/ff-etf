@@ -1,5 +1,5 @@
 const PREFIX = "ff-etf-";
-const CACHE = "ff-etf-v18";
+const CACHE = "ff-etf-v19";
 const CORE = ["./", "./index.html", "./manifest.webmanifest"];
 // Llibreries i tipografies al mateix repositori: cap servidor extern.
 const LIBS = [

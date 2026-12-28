@@ -6,7 +6,7 @@ import { loadApp } from './load-app.mjs';
 const A = loadApp([
   'DAY', 'ts', 'parseNum', 'parseMoney', 'buildTimeline', 'twrBetween', 'annualize', 'simulateFixed',
   'solveEquivalentRate', 'CASH_DEFAULT', 'latestCash', 'cashAt', 'splitBuckets', 'summarize',
-  'DEPLOY', 'pendingDeployment', 'planStatus', 'moneySummary', 'fairRows', 'longTermSplit',
+  'DEPLOY', 'pendingDeployment', 'planStatus', 'moneySummary', 'fairRows', 'longTermSplit', 'investedPut',
   'uid', 'OPENBANK', 'MIGRATION', 'migrate', 'ISO_DAY', 'validateData',
 ]);
 const near = (a, b, eps = 1e-9) => assert.ok(Math.abs(a - b) < eps, `${a} ≠ ${b}`);
@@ -186,4 +186,16 @@ test('seguiment del pla: compta el que consta al Registre, no el que tocaria per
   assert.deepEqual(P({ '2026-10-20': 1000 }, '2026-10-25'), [0, 12, ''], 'abans del pla no compta');
   assert.equal(A.planStatus({ etfs: [], snapshots: {} }, 750, '2026-12-25'), null);
   assert.equal(A.planStatus({ etfs: [{ id: 'f', ticker: 'FIDELITY' }], snapshots: {} }, 0, '2026-12-25'), null, 'sense pla');
+});
+
+test('Resum: la pèrdua d\'un ETF venut continua comptant, igual que a la Cartera', () => {
+  const etfs = [{ id: 'w', ticker: 'IWDA' }, { id: 's', ticker: 'SEMI', archived: true, archivedAt: '2026-02-01' }];
+  const r = A.buildTimeline({ etfs, snapshots: {
+    '2026-01-01': { values: { w: 1000, s: 580 }, flows: { w: 1000, s: 580 } },
+    '2026-02-01': { values: { w: 1100, s: 510 }, flows: {} },
+  } });
+  const last = r.at(-1);
+  assert.equal(A.investedPut({ etfs }, last), 1070);             // 1000 + 580 posats − 510 recuperats
+  assert.equal(last.total - A.investedPut({ etfs }, last), 30);  // +100 de l'IWDA − 70 del SEMI
+  assert.equal(A.moneySummary(r, true).gain, 30);
 });
