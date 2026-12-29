@@ -68,6 +68,8 @@ const FONT_NUM = "'Barlow', ui-sans-serif, system-ui, sans-serif";
 const FONT_DISPLAY = "'Barlow Condensed', 'Barlow', ui-sans-serif, system-ui, sans-serif";
 const STORAGE_KEY = "ff-etf-tracker-v1";
 const SYNC_KEY = "ff-etf-sync";
+// Ha de ser igual que CACHE de sw.js: així la pàgina sap si s'ha quedat enrere.
+const BUILD = "ff-etf-v20";
 // v1.7: adreça pròpia. A ffontsere.github.io l'app comparteix emmagatzematge amb les altres eines; aquí no.
 const APP_URL = "https://ff-etf.ffontsere.workers.dev/";
 const WORKER_URL = "https://ff-agent.ffontsere.workers.dev/tracker";
@@ -1381,6 +1383,7 @@ function App() {
     setMoved(true);
   };
   const persist = (next) => {
+    typing.unsaved = false;
     writeLocal(next);
     const cfg = syncRef.current;
     if (cfg.enabled && cfg.url) {
@@ -2126,7 +2129,7 @@ function TabAjustos({ data, rows, persist, flash, sync, setSync, persistent, syn
       h(ConfirmBtn, { small: false, onConfirm: wipe, label: "Segur? Toca per esborrar-ho tot", style: { width: "100%" } }, "Esborrar tots els ETF i registres"),
       note("Abans fa una c\xF2pia autom\xE0tica i atura la sincronitzaci\xF3, perqu\xE8 no s'esborri tamb\xE9 al Worker. El cash del Resum es conserva.")
     ),
-    h("div", { style: { textAlign: "center", color: T.faint, fontSize: 11, padding: "6px 0 10px", fontFamily: FONT_NUM } }, "seguiment-etf \xB7 v1.8.2")
+    h("div", { style: { textAlign: "center", color: T.faint, fontSize: 11, padding: "6px 0 10px", fontFamily: FONT_NUM } }, "seguiment-etf \xB7 v1.8.3")
   );
 }
 const stepNote = (t) => h("div", { style: { fontSize: 13.5, color: T.muted, lineHeight: 1.5, margin: "0 0 10px" } }, t);
@@ -2246,9 +2249,37 @@ function SyncCard({ sync, setSync, data, flash, syncNow, writeLocal, connect }) 
   );
 }
 ReactDOM.createRoot(document.getElementById("root")).render(React.createElement(App));
+// Android deixa l'app oberta en segon pla dies sencers: en tornar-hi, seguiria calculant amb el codi vell fins a refrescar a mà.
+// En obrir-la i en tornar-hi, busca la versió publicada i, si n'hi ha una de nova, es recarrega sola (mai amb res a mig escriure).
+const buildNum = (name) => Number((/^ff-etf-v(\d+)$/.exec(name) || [])[1] || 0);
+const typing = { unsaved: false, touched: false };
+const RELOAD_KEY = "ff-etf-reload";
+async function reloadIfOld() {
+  try {
+    if (document.visibilityState !== "visible" || typing.unsaved || typing.touched) return;
+    const newest = Math.max(0, ...(await caches.keys()).map(buildNum));
+    if (newest <= buildNum(BUILD) || typing.unsaved || typing.touched) return;
+    // Un sol intent cada 10 minuts per versió: si el servidor encara dona la pàgina vella, no entra en bucle.
+    const [tried, at] = (sessionStorage.getItem(RELOAD_KEY) || "").split("|");
+    if (Number(tried) === newest && Date.now() - Number(at) < 6e5) return;
+    sessionStorage.setItem(RELOAD_KEY, `${newest}|${Date.now()}`);
+    location.reload();
+  } catch {
+  }
+}
 if ("serviceWorker" in navigator) {
+  document.addEventListener("input", () => { typing.unsaved = true; }, true);
+  document.addEventListener("pointerdown", () => { typing.touched = true; }, true);
+  navigator.serviceWorker.addEventListener("controllerchange", reloadIfOld);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState !== "visible") return;
+    typing.touched = false;
+    reloadIfOld();
+    navigator.serviceWorker.getRegistration().then((reg) => reg && reg.update()).catch(() => {
+    });
+  });
   window.addEventListener("load", () => {
-    navigator.serviceWorker.register("sw.js").catch(() => {
+    navigator.serviceWorker.register("sw.js").then(reloadIfOld).catch(() => {
     });
   });
 }

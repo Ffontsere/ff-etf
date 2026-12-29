@@ -452,3 +452,85 @@ t('cartera: posat, valor i guany es veuen junts, en verd o en vermell', async ()
     await page.close();
   }
 });
+
+// Serveix el repositori amb la versió que toca, com si se'n publiqués una de nova mentre l'app és oberta.
+async function publicacions() {
+  const ara = Number(/ff-etf-v(\d+)/.exec(await readFile(join(ROOT, 'sw.js'), 'utf8'))[1]);
+  const st = { v: ara, paginaVella: false, carregues: 0 };
+  const srv = createServer(async (req, res) => {
+    const nom = new URL(req.url, 'http://x').pathname.slice(1) || 'index.html';
+    let b;
+    try { b = await readFile(join(ROOT, nom)); } catch { res.writeHead(404); return res.end(); }
+    if (nom === 'index.html') {
+      if (req.headers['sec-fetch-mode'] === 'navigate' || req.headers['sec-fetch-dest'] === 'document') st.carregues++;
+      const v = st.paginaVella ? ara : st.v;
+      b = String(b).replaceAll(`"ff-etf-v${ara}"`, `"ff-etf-v${v}"`).replace('<body>', `<body data-v="${v}">`);
+    }
+    if (nom === 'sw.js') b = String(b).replaceAll(`"ff-etf-v${ara}"`, `"ff-etf-v${st.v}"`);
+    res.writeHead(200, { 'Content-Type': TYPES[extname(nom)] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
+    res.end(b);
+  });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  const ctx = await browser.newContext({ viewport: { width: 400, height: 860 } });
+  const page = await ctx.newPage();
+  const url = `http://127.0.0.1:${srv.address().port}/`;
+  await page.addInitScript(([k, d]) => { if (!localStorage.getItem(k)) localStorage.setItem(k, d); }, [KEY, JSON.stringify(FAKE)]);
+  await page.goto(url);
+  await page.waitForFunction((n) => navigator.serviceWorker.controller && caches.has(n), `ff-etf-v${ara}`);
+  return {
+    st, ara, page,
+    versio: () => page.evaluate(() => Number(document.body.dataset.v)),
+    torna: () => page.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))),
+    tanca: async () => { await ctx.close(); srv.close(); srv.closeAllConnections(); },
+  };
+}
+const esperaVersio = (page, v) => page.waitForFunction((n) => document.body?.dataset.v === String(n), v, { timeout: 10000 });
+
+t('versió nova: en tornar a l\'app oberta es recarrega sola, un sol cop', async () => {
+  const { st, ara, page, torna, tanca } = await publicacions();
+  await page.waitForTimeout(800);
+  const abans = st.carregues;
+  st.v = ara + 1;
+  await torna();
+  await esperaVersio(page, ara + 1);
+  await page.waitForTimeout(1200);
+  assert.equal(st.carregues, abans + 1);
+  await tanca();
+});
+
+t('versió nova: no es recarrega amb un import a mig escriure; després de desar, sí', async () => {
+  const { st, ara, page, versio, torna, tanca } = await publicacions();
+  await page.getByRole('button', { name: /Registre/ }).last().click();
+  await camp(page, 0).fill('64.035');
+  st.v = ara + 1;
+  await torna();
+  await page.waitForFunction((n) => caches.has(n), `ff-etf-v${ara + 1}`);
+  await page.waitForTimeout(1000);
+  assert.equal(await versio(), ara);
+  assert.equal(await camp(page, 0).inputValue(), '64.035');
+  await desa(page);
+  await torna();
+  await esperaVersio(page, ara + 1);
+  const d = await page.evaluate((k) => JSON.parse(localStorage.getItem(k)), KEY);
+  assert.ok(Object.values(d.snapshots).some((s) => s.values.f === 64035), 'el valor desat hi continua');
+  await tanca();
+});
+
+t('versió nova: si el servidor encara dona la pàgina vella, no entra en bucle', async () => {
+  const { st, ara, page, torna, tanca } = await publicacions();
+  await page.waitForTimeout(800);
+  const abans = st.carregues;
+  st.v = ara + 1;
+  st.paginaVella = true;
+  await torna();
+  await page.waitForTimeout(3000);
+  await torna();
+  await page.waitForTimeout(1000);
+  assert.equal(st.carregues, abans + 1);
+  await tanca();
+});
+
+t('sw.js i index.html porten la mateixa versió', async () => {
+  const de = async (f, re) => re.exec(await readFile(join(ROOT, f), 'utf8'))[1];
+  assert.equal(await de('index.html', /const BUILD = "([^"]+)"/), await de('sw.js', /const CACHE = "([^"]+)"/));
+});

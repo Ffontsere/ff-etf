@@ -7,7 +7,7 @@ PWA personal d'en Francesc per seguir la seva cartera d'ETF. Adreça: https://ff
 ## Estructura
 
 - `index.html`: app ja compilada (React 18 UMD + Recharts). **Els canvis es fan directament aquí**: el JSX antic no està al dia.
-- `sw.js`: service worker. Puja `CACHE` (`ff-etf-vN`) a cada publicació.
+- `sw.js`: service worker. Puja `CACHE` (`ff-etf-vN`) a cada publicació, i `BUILD` d'`index.html` amb el mateix valor: si l'app queda oberta en segon pla, així sap que és vella i es recarrega sola (`reloadIfOld`).
 - `lib/`: React, Recharts i la tipografia Barlow, allotjats aquí (versió al nom del fitxer; si en canvies una, canvia-la també a `index.html` i a `LIBS` de `sw.js`).
 - `manifest.webmanifest`.
 - `cloudflare/`: Worker de l'adreça pròpia (capçaleres de seguretat i llista de fitxers permesos). Si canvies la CSP, canvia-la aquí i a `index.html`.
@@ -40,7 +40,7 @@ PWA personal d'en Francesc per seguir la seva cartera d'ETF. Adreça: https://ff
 Ganxos de Claude Code (`.claude/settings.json` + `.claude/hooks/`): aturen commits a `main` i commits amb secrets, passen `node --check` a cada `<script>` i `npm run test:unit` després de cada edició d'`index.html`, i recorden pujar `CACHE` a `sw.js`.
 
 1. Branca nova, mai directament a `main`. Mostra el diff abans del commit.
-2. Puja la versió de l'app i `CACHE` de `sw.js`.
+2. Puja la versió de l'app, `CACHE` de `sw.js` i `BUILD` d'`index.html` (iguals).
 3. `npm test` (cal `npm install` la primera vegada) ha d'acabar amb 0 errors. GitHub Actions («Proves») les repeteix a cada push.
    - `tests/calculs.test.mjs`: `parseMoney`, TWR per ETF i per cartera (aportacions en dies sense valor), anualització, tipus equivalent al compte remunerat, part segura i banda 70/30, migració i validació de còpies.
    - `tests/xifres.test.mjs`: 3.000 carteres inventades calculades per l'app i per un segon mètode sense codi compartit. Si toques un càlcul que es mostra, afegeix-l'hi.

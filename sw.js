@@ -1,5 +1,5 @@
 const PREFIX = "ff-etf-";
-const CACHE = "ff-etf-v19";
+const CACHE = "ff-etf-v20";
 const CORE = ["./", "./index.html", "./manifest.webmanifest"];
 // Llibreries i tipografies al mateix repositori: cap servidor extern.
 const LIBS = [
@@ -10,7 +10,7 @@ const LIBS = [
 self.addEventListener("install", (event) => {
   event.waitUntil(
     caches.open(CACHE)
-      .then((c) => c.addAll([...CORE, ...LIBS]))
+      .then((c) => c.addAll([...CORE.map((u) => new Request(u, { cache: "reload" })), ...LIBS]))
       .then(() => self.skipWaiting())
   );
 });
