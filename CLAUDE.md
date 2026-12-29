@@ -30,7 +30,7 @@ PWA personal d'en Francesc per seguir la seva cartera d'ETF. Adreça: https://ff
   - Comparar amb el compte remunerat d'Openbank (tipus configurable).
   - El registre automàtic del bot es va suprimir (24-12-2026). Els registres antics marcats `auto` es conserven i no sobreescriuen valors manuals.
 - **Registre:** en desar, només canvien els camps que s'han tocat. Un canvi del 8 % o més sense moviment avisa que pot faltar una aportació (`looksLikeFlow`); si hi ha aportacions posteriors a l'últim cash, el Resum avisa que el total les pot comptar dues vegades (`flowsAfterCash`).
-- **Service worker:** xarxa primer per a la pàgina, memòria cau de reserva; llibreries desades a `install`. Només s'esborren memòries cau `ff-etf-*` (altres apps comparteixen domini).
+- **Service worker:** xarxa primer per a la pàgina, amb `cache: "reload"` (en recuperar l'app tancada, el navegador serviria la còpia HTTP vella sense comprovar-la) i mai una pàgina amb `BUILD` inferior a `CACHE`; còpia instal·lada de reserva; les pàgines que no responen a `ff-etf-build` (v1.8.3 o anteriors) es tornen a carregar; llibreries desades a `install`. Només s'esborren memòries cau `ff-etf-*` (altres apps comparteixen domini).
 - **Disseny:** sense mode fosc i sense aspecte de plantilla; mantén la línia de la v1.4 (Barlow, colors de canonades). Contrast 4,5:1 i `aria-label` a la navegació.
 - **Seguretat:** cap token al codi ni a la consola ni a les URL. Cap script ni font extern: tot a `lib/`. La CSP d'`index.html` només permet connectar amb el Worker `ff-agent`.
 - Si un canvi afecta el format de dades o `/tracker`, cal canviar també el Worker `ff-agent` (no és en aquest repo): digues-ho.
