@@ -40,7 +40,8 @@ before(async () => {
   base = `http://127.0.0.1:${server.address().port}/`;
   browser = await chromium.launch();
 });
-after(async () => { await browser?.close(); server?.close(); });
+const obertes = []; // servidors de publicacions(), que també s'han de tancar si una prova falla
+after(async () => { await browser?.close(); server?.close(); for (const s of obertes) { s.close(); s.closeAllConnections(); } });
 const t = (name, fn) => test(name, { skip: falta }, fn);
 
 const WORKER = 'https://ff-agent.ffontsere.workers.dev/tracker';
@@ -454,29 +455,34 @@ t('cartera: posat, valor i guany es veuen junts, en verd o en vermell', async ()
 });
 
 // Serveix el repositori amb la versió que toca, com si se'n publiqués una de nova mentre l'app és oberta.
-async function publicacions() {
+async function publicacions({ antiga = false } = {}) {
   const ara = Number(/ff-etf-v(\d+)/.exec(await readFile(join(ROOT, 'sw.js'), 'utf8'))[1]);
-  const st = { v: ara, paginaVella: false, carregues: 0 };
+  const st = { v: antiga ? ara - 1 : ara, antiga, paginaVella: false, carregues: 0, peticions: 0 };
   const srv = createServer(async (req, res) => {
     const nom = new URL(req.url, 'http://x').pathname.slice(1) || 'index.html';
     let b;
     try { b = await readFile(join(ROOT, nom)); } catch { res.writeHead(404); return res.end(); }
     if (nom === 'index.html') {
-      if (req.headers['sec-fetch-mode'] === 'navigate' || req.headers['sec-fetch-dest'] === 'document') st.carregues++;
+      st.peticions++;
       const v = st.paginaVella ? ara : st.v;
-      b = String(b).replaceAll(`"ff-etf-v${ara}"`, `"ff-etf-v${v}"`).replace('<body>', `<body data-v="${v}">`);
+      b = String(b).replaceAll(`"ff-etf-v${ara}"`, `"ff-etf-v${v}"`).replace('<body>', `<body data-v="${st.antiga ? 'antiga' : v}">`);
+      // Com les pàgines fins a la v1.8.2: ni saben la seva versió ni responen al service worker.
+      if (st.antiga) b = b.replace(/const BUILD = .*/, 'const BUILD = "";').replace('"ff-etf-build"', '"res"').replace('async function reloadIfOld() {', 'async function reloadIfOld() { return;');
     }
     if (nom === 'sw.js') b = String(b).replaceAll(`"ff-etf-v${ara}"`, `"ff-etf-v${st.v}"`);
+    if (nom === 'sw.js' && st.antiga) b = b.replaceAll('< VERSION', '< 0').replaceAll('>= VERSION', '>= 0').replace('let lastFix = 0', 'let lastFix = Infinity');
     res.writeHead(200, { 'Content-Type': TYPES[extname(nom)] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
     res.end(b);
   });
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  obertes.push(srv);
   const ctx = await browser.newContext({ viewport: { width: 400, height: 860 } });
   const page = await ctx.newPage();
   const url = `http://127.0.0.1:${srv.address().port}/`;
   await page.addInitScript(([k, d]) => { if (!localStorage.getItem(k)) localStorage.setItem(k, d); }, [KEY, JSON.stringify(FAKE)]);
+  page.on('domcontentloaded', () => { if (page.url() === url) st.carregues++; });
   await page.goto(url);
-  await page.waitForFunction((n) => navigator.serviceWorker.controller && caches.has(n), `ff-etf-v${ara}`);
+  await page.waitForFunction((n) => navigator.serviceWorker.controller && caches.has(n), `ff-etf-v${st.v}`);
   return {
     st, ara, page,
     versio: () => page.evaluate(() => Number(document.body.dataset.v)),
@@ -516,18 +522,61 @@ t('versió nova: no es recarrega amb un import a mig escriure; després de desar
   await tanca();
 });
 
-t('versió nova: si el servidor encara dona la pàgina vella, no entra en bucle', async () => {
-  const { st, ara, page, torna, tanca } = await publicacions();
+t('versió nova: si el servidor encara dona la pàgina vella, no s\'instal·la a mitges ni entra en bucle', async () => {
+  const { st, ara, page, versio, torna, tanca } = await publicacions();
   await page.waitForTimeout(800);
   const abans = st.carregues;
   st.v = ara + 1;
   st.paginaVella = true;
   await torna();
-  await page.waitForTimeout(3000);
+  await page.waitForTimeout(2000);
+  assert.equal(st.carregues, abans);
+  assert.equal(await versio(), ara);
+  st.paginaVella = false; // ara sí que hi ha la pàgina nova
   await torna();
-  await page.waitForTimeout(1000);
-  assert.equal(st.carregues, abans + 1);
+  await esperaVersio(page, ara + 1);
   await tanca();
+});
+
+t('una pàgina antiga oberta es torna a carregar sola en publicar aquesta versió', async () => {
+  const { st, ara, page, tanca } = await publicacions({ antiga: true });
+  assert.equal(await page.evaluate(() => document.body.dataset.v), 'antiga');
+  st.v = ara;
+  st.antiga = false;
+  await page.evaluate(() => navigator.serviceWorker.getRegistration().then((r) => { r.update(); }));
+  await esperaVersio(page, ara);
+  const n = st.carregues;
+  await page.waitForTimeout(3500);
+  assert.equal(st.carregues, n, 'un sol cop');
+  await tanca();
+});
+
+t('en recuperar l\'app tancada no es fa servir la còpia HTTP, ni una pàgina més vella que el service worker', async () => {
+  const { st, ara, page, versio, tanca } = await publicacions();
+  await page.waitForTimeout(800);
+  await page.goto('about:blank');
+  const n = st.peticions;
+  await page.goBack(); // el navegador demana la còpia desada sense validar-la, com quan Android recupera l'app
+  await esperaVersio(page, ara);
+  assert.ok(st.peticions > n, 'ha anat al servidor');
+  st.antiga = true;
+  await page.reload();
+  assert.notEqual(await page.evaluate(() => document.body.dataset.v), 'antiga');
+  await tanca();
+});
+
+t('en refrescar es queda a la mateixa pantalla; en una obertura nova, comença pel Resum', async () => {
+  const { page, tab, errors } = await open();
+  const actual = () => page.locator('[aria-current]').first().innerText().then((x) => x.trim());
+  assert.equal(await actual(), 'Resum');
+  for (const nom of ['Registre', 'Cartera', 'Comparar', 'Ajustos', 'Resum']) {
+    await tab(nom);
+    await page.reload();
+    await page.getByRole('button', { name: /Ajustos/ }).first().waitFor();
+    assert.equal(await actual(), nom);
+  }
+  assert.deepEqual(errors, []);
+  await page.close();
 });
 
 t('sw.js i index.html porten la mateixa versió', async () => {

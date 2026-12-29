@@ -69,7 +69,7 @@ const FONT_DISPLAY = "'Barlow Condensed', 'Barlow', ui-sans-serif, system-ui, sa
 const STORAGE_KEY = "ff-etf-tracker-v1";
 const SYNC_KEY = "ff-etf-sync";
 // Ha de ser igual que CACHE de sw.js: així la pàgina sap si s'ha quedat enrere.
-const BUILD = "ff-etf-v20";
+const BUILD = "ff-etf-v21";
 // v1.7: adreça pròpia. A ffontsere.github.io l'app comparteix emmagatzematge amb les altres eines; aquí no.
 const APP_URL = "https://ff-etf.ffontsere.workers.dev/";
 const WORKER_URL = "https://ff-agent.ffontsere.workers.dev/tracker";
@@ -1202,9 +1202,26 @@ function GoalsCard({ data, persist, flash }) {
     h("div", { style: { fontSize: 12.5, color: T.faint, lineHeight: 1.5, marginTop: 10 } }, "L'import d'emerg\xE8ncia es canvia al Resum, quan actualitzes el cash. El tipus d'Openbank s'usa a Comparar. El bot fa servir la banda i el pla d'aqu\xED. La part de l'aportaci\xF3 que no surt del cash que ja tens compta com a estalvi nou.")
   );
 }
+// En refrescar (o quan l'app es recarrega sola) es queda a la mateixa pantalla. En una obertura nova, comença pel Resum.
+const TAB_KEY = "ff-etf-tab";
+const savedTab = () => {
+  try {
+    const t = sessionStorage.getItem(TAB_KEY);
+    return ["resum", "registre", "cartera", "comparar", "ajustos"].includes(t) ? t : "resum";
+  } catch {
+    return "resum";
+  }
+};
 function App() {
   const [data, setData] = useState(null);
-  const [tab, setTab] = useState("resum");
+  const [tab, setTabState] = useState(savedTab);
+  const setTab = (id) => {
+    setTabState(id);
+    try {
+      sessionStorage.setItem(TAB_KEY, id);
+    } catch {
+    }
+  };
   const [storageOk, setStorageOk] = useState(true);
   const [toast, setToast] = useState(null);
   const [sync, setSyncState] = useState(loadSync);
@@ -1474,7 +1491,7 @@ function App() {
     borderTop: `1px solid ${T.line}`,
     display: "flex",
     padding: "0 6px calc(10px + env(safe-area-inset-bottom))"
-  } }, TABS.map((tb) => /* @__PURE__ */ React.createElement("button", { key: tb.id, onClick: () => setTab(tb.id), style: {
+  } }, TABS.map((tb) => /* @__PURE__ */ React.createElement("button", { key: tb.id, "aria-current": tab === tb.id ? "page" : void 0, onClick: () => setTab(tb.id), style: {
     flex: 1,
     background: "transparent",
     border: "none",
@@ -2129,7 +2146,7 @@ function TabAjustos({ data, rows, persist, flash, sync, setSync, persistent, syn
       h(ConfirmBtn, { small: false, onConfirm: wipe, label: "Segur? Toca per esborrar-ho tot", style: { width: "100%" } }, "Esborrar tots els ETF i registres"),
       note("Abans fa una c\xF2pia autom\xE0tica i atura la sincronitzaci\xF3, perqu\xE8 no s'esborri tamb\xE9 al Worker. El cash del Resum es conserva.")
     ),
-    h("div", { style: { textAlign: "center", color: T.faint, fontSize: 11, padding: "6px 0 10px", fontFamily: FONT_NUM } }, "seguiment-etf \xB7 v1.8.3")
+    h("div", { style: { textAlign: "center", color: T.faint, fontSize: 11, padding: "6px 0 10px", fontFamily: FONT_NUM } }, "seguiment-etf \xB7 v1.8.4")
   );
 }
 const stepNote = (t) => h("div", { style: { fontSize: 13.5, color: T.muted, lineHeight: 1.5, margin: "0 0 10px" } }, t);
@@ -2271,6 +2288,11 @@ if ("serviceWorker" in navigator) {
   document.addEventListener("input", () => { typing.unsaved = true; }, true);
   document.addEventListener("pointerdown", () => { typing.touched = true; }, true);
   navigator.serviceWorker.addEventListener("controllerchange", reloadIfOld);
+  // El service worker pregunta la versió; les pàgines que no responen són velles i les torna a carregar.
+  navigator.serviceWorker.addEventListener("message", (e) => {
+    if (e.data && e.data.type === "ff-etf-build" && e.ports[0]) e.ports[0].postMessage(BUILD);
+  });
+  navigator.serviceWorker.startMessages();
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState !== "visible") return;
     typing.touched = false;
